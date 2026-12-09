@@ -857,6 +857,167 @@ public sealed class WinGetEndpointIntegrationTests
     }
 
     [Fact]
+    public async Task SharedManifestArtifact_AndFailedHigherPriorityPipelineIsolation()
+    {
+        byte[] binA = Encoding.UTF8.GetBytes("binary-alpha");
+        byte[] binB = Encoding.UTF8.GetBytes("binary-beta");
+        string shaA = Convert.ToHexStringLower(SHA256.HashData(binA));
+        string shaB = Convert.ToHexStringLower(SHA256.HashData(binB));
+
+        byte[] yamlA = Encoding.UTF8.GetBytes($$"""
+            PackageIdentifier: Contoso.Alpha
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Alpha App
+            License: MIT
+            ShortDescription: Alpha
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: alpha.exe
+                InstallerSha256: {{shaA}}
+            """);
+
+        byte[] yamlB = Encoding.UTF8.GetBytes($$"""
+            PackageIdentifier: Contoso.Beta
+            PackageVersion: 2.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Beta App
+            License: MIT
+            ShortDescription: Beta
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: beta.exe
+                InstallerSha256: {{shaB}}
+            """);
+
+        byte[] reservedYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Reserved.Hijack
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Hijack
+            PackageName: Hijack App
+            License: MIT
+            ShortDescription: Should stay blocked while higher-priority owner fails
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: alpha.exe
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(801, "1.0.0",
+            ("manifests", "/all/alpha.yaml", yamlA),
+            ("manifests", "/all/beta.yaml", yamlB),
+            ("drop", "/alpha.exe", binA),
+            ("drop", "/beta.exe", binB));
+        fakeAdo.AddBuild(802, "1.0.0",
+            ("manifests", "/reserved/r.yaml", reservedYaml),
+            ("drop", "/alpha.exe", binA));
+        fakeAdo.FailingDefinitionId = 899;
+
+        var validator = new RedirectorOptionsValidator();
+        var invalidOptions = new RedirectorOptions
+        {
+            PipelineSources =
+            [
+                new PipelineSourceConfig
+                {
+                    Project = "Proj",
+                    DefinitionId = 1,
+                    ManifestArtifactName = "manifests",
+                    VersionSource = VersionSourceMode.BuildNumberRegex,
+                },
+            ],
+        };
+        Assert.True(validator.Validate(null, invalidOptions).Failed);
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-shared-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.SharedManifest";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Alpha",
+                            Project = "SampleProject",
+                            DefinitionId = 801,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ManifestArtifactName = "manifests",
+                            ArtifactYamlPath = "/all",
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Beta",
+                            Project = "SampleProject",
+                            DefinitionId = 801,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ManifestArtifactName = "manifests",
+                            ArtifactYamlPath = "/all",
+                        },
+                    ];
+                    opts.PipelineSources =
+                    [
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 899,
+                            ManifestArtifactName = "manifests",
+                            AllowedPackageIdentifiers = ["Reserved.*"],
+                        },
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 802,
+                            ManifestArtifactName = "manifests",
+                            InstallerArtifactName = "drop",
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // Both explicit packages share ManifestArtifactName+ArtifactYamlPath without cross-contamination.
+            ManifestSingleResponseDto? alpha = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Alpha", ct);
+            ManifestSingleResponseDto? beta = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Beta", ct);
+            Assert.Equal("Alpha App", alpha!.Data!.Versions[0].DefaultLocale.PackageName);
+            Assert.Equal(shaA, alpha.Data.Versions[0].Installers[0].InstallerSha256);
+            Assert.Equal("Beta App", beta!.Data!.Versions[0].DefaultLocale.PackageName);
+            Assert.Equal(shaB, beta.Data.Versions[0].Installers[0].InstallerSha256);
+
+            // Failing pipeline 899 reserves Reserved.* so pipeline 802 cannot hijack Reserved.Hijack.
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto { FetchAllManifests = true }, ct);
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.DoesNotContain(searchResult!.Data, d => d.PackageIdentifier == "Reserved.Hijack");
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AdoArtifactClient_ReusesContainerArchiveOnceAcrossListingAndReads()
     {
         byte[] zipBytes;

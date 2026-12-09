@@ -17,7 +17,7 @@ public interface IMetadataCache
 
     bool TryGetInspectedMetadata(string key, out InspectedArtifactMetadata? metadata);
 
-    IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPipeline(string organizationUrl, string project, int definitionId);
+    IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPackage(string organizationUrl, string project, int definitionId, string packageIdentifier);
 
     Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
@@ -48,14 +48,16 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         WriteIndented = true,
     };
 
+    private const int LockStripeCount = 256;
     private readonly IOptionsMonitor<RedirectorOptions> _options;
     private readonly ILogger<JsonFileMetadataCache> _logger;
     private readonly ConcurrentDictionary<string, InspectedEntry> _inspected = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoBuildInfo>>> _builds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoArtifactFileEntry>>> _artifactFiles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _ephemeral = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim[] _lockStripes = Enumerable.Range(0, LockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly Lock _persistenceLock = new();
+    private long _discoveryGeneration;
 
     public JsonFileMetadataCache(
         IOptionsMonitor<RedirectorOptions> options,
@@ -81,13 +83,19 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         return false;
     }
 
-    public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPipeline(string organizationUrl, string project, int definitionId)
+    public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPackage(string organizationUrl, string project, int definitionId, string packageIdentifier)
     {
-        string prefix = $"inspect|{organizationUrl}|{project}|{definitionId}|";
+        string prefix = $"inspect|{organizationUrl}|{project}|{definitionId}|{packageIdentifier}|";
         return _inspected
             .Where(kvp => kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Select(kvp => kvp.Value.Metadata)
             .ToList();
+    }
+
+    private SemaphoreSlim GetStripeLock(string key)
+    {
+        uint hash = (uint)StringComparer.Ordinal.GetHashCode(key);
+        return _lockStripes[hash % LockStripeCount];
     }
 
     public async Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
@@ -101,7 +109,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             return existing.Metadata;
         }
 
-        SemaphoreSlim gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = GetStripeLock(key);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -133,7 +141,8 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             return typed;
         }
 
-        SemaphoreSlim gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = GetStripeLock(key);
+        long generation = Interlocked.Read(ref _discoveryGeneration);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -143,7 +152,10 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             }
 
             T created = await factory(cancellationToken).ConfigureAwait(false);
-            _ephemeral[key] = created;
+            if (Interlocked.Read(ref _discoveryGeneration) == generation)
+            {
+                _ephemeral[key] = created;
+            }
             return created;
         }
         finally
@@ -166,10 +178,10 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
 
     public void InvalidateDiscoveryCache()
     {
+        Interlocked.Increment(ref _discoveryGeneration);
         _builds.Clear();
         _artifactFiles.Clear();
         _ephemeral.Clear();
-        PruneIdleLocks();
     }
 
     public void Clear()
@@ -213,21 +225,6 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         }
     }
 
-    private void PruneIdleLocks()
-    {
-        foreach (KeyValuePair<string, SemaphoreSlim> kvp in _locks)
-        {
-            if (kvp.Value.CurrentCount == 1
-                && !_inspected.ContainsKey(kvp.Key)
-                && !_ephemeral.ContainsKey(kvp.Key)
-                && _locks.TryRemove(kvp.Key, out SemaphoreSlim? removed)
-                && removed.CurrentCount == 1)
-            {
-                removed.Dispose();
-            }
-        }
-    }
-
     private async Task<T> GetOrFetchTimedAsync<T>(
         ConcurrentDictionary<string, TimedCacheEntry<T>> cache,
         string key,
@@ -242,7 +239,8 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             return entry.Value;
         }
 
-        SemaphoreSlim gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = GetStripeLock(key);
+        long generation = Interlocked.Read(ref _discoveryGeneration);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -253,7 +251,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             }
 
             T value = await factory(cancellationToken).ConfigureAwait(false);
-            if (ttl > TimeSpan.Zero)
+            if (ttl > TimeSpan.Zero && Interlocked.Read(ref _discoveryGeneration) == generation)
             {
                 cache[key] = new TimedCacheEntry<T>(value, now + ttl);
             }

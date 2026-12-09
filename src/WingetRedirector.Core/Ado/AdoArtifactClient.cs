@@ -118,11 +118,11 @@ internal sealed class AdoArtifactClient(
             }, cancellationToken).ConfigureAwait(false);
         }
 
-        // Classic Container artifacts do not expose a PipelineArtifact fileId manifest; share a short-lived temp zip.
+        // Classic Container artifacts do not expose a PipelineArtifact fileId manifest; share a short-lived leased zip.
         if (!string.IsNullOrWhiteSpace(artifact.DownloadUrl))
         {
-            string zipPath = await GetOrDownloadContainerArchiveAsync(org, project, buildId, artifact, cancellationToken).ConfigureAwait(false);
-            using ZipArchive archive = ZipFile.OpenRead(zipPath);
+            using ContainerArchiveLease lease = await GetOrDownloadContainerArchiveAsync(org, project, buildId, artifact, cancellationToken).ConfigureAwait(false);
+            using ZipArchive archive = ZipFile.OpenRead(lease.ZipPath);
             return archive.Entries
                 .Where(e => !string.IsNullOrEmpty(e.Name))
                 .Select(e => new AdoArtifactFileEntry(NormalizeArtifactPath(e.FullName), null, e.Length))
@@ -159,39 +159,53 @@ internal sealed class AdoArtifactClient(
 
         if (!string.IsNullOrWhiteSpace(artifact.DownloadUrl))
         {
-            string zipPath = await GetOrDownloadContainerArchiveAsync(org, project, buildId, artifact, cancellationToken).ConfigureAwait(false);
-            ZipArchive archive = ZipFile.OpenRead(zipPath);
-            string normalizedTarget = file.Path.TrimStart('/');
-            ZipArchiveEntry? entry = archive.Entries.FirstOrDefault(e =>
-                string.Equals(e.FullName.Replace('\\', '/').TrimStart('/'), normalizedTarget, StringComparison.OrdinalIgnoreCase));
-
-            if (entry is null)
+            ContainerArchiveLease lease = await GetOrDownloadContainerArchiveAsync(org, project, buildId, artifact, cancellationToken).ConfigureAwait(false);
+            ZipArchive? archive = null;
+            try
             {
-                archive.Dispose();
-                throw new FileNotFoundException($"File '{file.Path}' not found in artifact '{artifact.Name}' of build {buildId}.");
-            }
+                archive = ZipFile.OpenRead(lease.ZipPath);
+                string normalizedTarget = file.Path.TrimStart('/');
+                ZipArchiveEntry? entry = archive.Entries.FirstOrDefault(e =>
+                    string.Equals(e.FullName.Replace('\\', '/').TrimStart('/'), normalizedTarget, StringComparison.OrdinalIgnoreCase));
 
-            Stream entryStream = entry.Open();
-            return new AdoFileStreamResult(new ZipArchiveOwnedStream(entryStream, archive), entry.Length);
+                if (entry is null)
+                {
+                    throw new FileNotFoundException($"File '{file.Path}' not found in artifact '{artifact.Name}' of build {buildId}.");
+                }
+
+                Stream entryStream = entry.Open();
+                return new AdoFileStreamResult(new ZipArchiveOwnedStream(entryStream, archive, lease), entry.Length);
+            }
+            catch
+            {
+                archive?.Dispose();
+                lease.Dispose();
+                throw;
+            }
         }
 
         throw new InvalidOperationException($"Artifact '{artifact.Name}' of build {buildId} has neither a FileId nor a DownloadUrl.");
     }
 
-    private async Task<string> GetOrDownloadContainerArchiveAsync(
+    private async Task<ContainerArchiveLease> GetOrDownloadContainerArchiveAsync(
         AdoOrgContext org,
         string project,
         int buildId,
         AdoArtifactDescriptor artifact,
         CancellationToken cancellationToken)
     {
-        string key = $"container|{org.OrganizationUrl}|{project}|{buildId}|{artifact.Name}";
+        // Revalidate current user token before serving a cached Container archive so revoked sessions cannot reuse it.
+        string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
+        string tokenKey = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))[..12];
+        string key = $"container|{org.OrganizationUrl}|{org.TenantId}|{tokenKey}|{project}|{buildId}|{artifact.Name}";
+
         DateTimeOffset now = DateTimeOffset.UtcNow;
         if (_containerCache.TryGetValue(key, out CachedContainerArchive? cached)
             && cached.ExpiresAt > now
-            && File.Exists(cached.ZipPath))
+            && File.Exists(cached.ZipPath)
+            && cached.TryAcquireLease(out ContainerArchiveLease? fastLease))
         {
-            return cached.ZipPath;
+            return fastLease;
         }
 
         SemaphoreSlim gate = _containerLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -201,15 +215,21 @@ internal sealed class AdoArtifactClient(
             now = DateTimeOffset.UtcNow;
             if (_containerCache.TryGetValue(key, out cached)
                 && cached.ExpiresAt > now
-                && File.Exists(cached.ZipPath))
+                && File.Exists(cached.ZipPath)
+                && cached.TryAcquireLease(out ContainerArchiveLease? existingLease))
             {
-                return cached.ZipPath;
+                return existingLease;
             }
 
             PruneExpiredContainers(now);
             string zipPath = await DownloadArchiveToTempAsync(org, artifact.DownloadUrl!, cancellationToken).ConfigureAwait(false);
-            _containerCache[key] = new CachedContainerArchive(zipPath, now.AddSeconds(60));
-            return zipPath;
+            var created = new CachedContainerArchive(zipPath, now.AddSeconds(60));
+            _containerCache[key] = created;
+            if (!created.TryAcquireLease(out ContainerArchiveLease? newLease))
+            {
+                throw new InvalidOperationException("Failed to acquire lease on newly downloaded container archive.");
+            }
+            return newLease;
         }
         finally
         {
@@ -223,7 +243,7 @@ internal sealed class AdoArtifactClient(
         {
             if (kvp.Value.ExpiresAt <= now && _containerCache.TryRemove(kvp.Key, out CachedContainerArchive? removed))
             {
-                TryDelete(removed.ZipPath);
+                removed.MarkEvicted();
             }
         }
     }
@@ -282,12 +302,80 @@ internal sealed class AdoArtifactClient(
         _downloadClient.Dispose();
         foreach (CachedContainerArchive cached in _containerCache.Values)
         {
-            TryDelete(cached.ZipPath);
+            cached.MarkEvicted();
         }
         _containerCache.Clear();
     }
 
-    private sealed record CachedContainerArchive(string ZipPath, DateTimeOffset ExpiresAt);
+    private sealed class CachedContainerArchive(string zipPath, DateTimeOffset expiresAt)
+    {
+        private readonly Lock _lock = new();
+        private int _activeLeases;
+        private bool _evicted;
+
+        public string ZipPath { get; } = zipPath;
+        public DateTimeOffset ExpiresAt { get; } = expiresAt;
+
+        public bool TryAcquireLease([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ContainerArchiveLease? lease)
+        {
+            lock (_lock)
+            {
+                if (_evicted)
+                {
+                    lease = null;
+                    return false;
+                }
+
+                _activeLeases++;
+                lease = new ContainerArchiveLease(this);
+                return true;
+            }
+        }
+
+        public void ReleaseLease()
+        {
+            bool deleteNow;
+            lock (_lock)
+            {
+                _activeLeases--;
+                deleteNow = _evicted && _activeLeases == 0;
+            }
+
+            if (deleteNow)
+            {
+                TryDelete(ZipPath);
+            }
+        }
+
+        public void MarkEvicted()
+        {
+            bool deleteNow;
+            lock (_lock)
+            {
+                _evicted = true;
+                deleteNow = _activeLeases == 0;
+            }
+
+            if (deleteNow)
+            {
+                TryDelete(ZipPath);
+            }
+        }
+    }
+
+    private sealed class ContainerArchiveLease(CachedContainerArchive owner) : IDisposable
+    {
+        private int _disposed;
+        public string ZipPath => owner.ZipPath;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                owner.ReleaseLease();
+            }
+        }
+    }
 
     private static bool IsAuthFailure(Exception ex)
         => ex is VssUnauthorizedException
@@ -317,7 +405,7 @@ internal sealed class AdoArtifactClient(
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed class ZipArchiveOwnedStream(Stream innerStream, ZipArchive archive) : DelegatingStream(innerStream)
+    private sealed class ZipArchiveOwnedStream(Stream innerStream, ZipArchive archive, ContainerArchiveLease lease) : DelegatingStream(innerStream)
     {
         protected override void Dispose(bool disposing)
         {
@@ -325,6 +413,7 @@ internal sealed class AdoArtifactClient(
             if (disposing)
             {
                 archive.Dispose();
+                lease.Dispose();
             }
         }
 
@@ -332,6 +421,7 @@ internal sealed class AdoArtifactClient(
         {
             await base.DisposeAsync().ConfigureAwait(false);
             archive.Dispose();
+            lease.Dispose();
         }
     }
 }

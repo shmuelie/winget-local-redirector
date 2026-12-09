@@ -134,9 +134,16 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
                 failures.Add($"{prefix}:Branch is required when Redirector:RequireBranchFilter is true.");
             }
 
-            if (src.VersionSource == VersionSourceMode.BuildNumberRegex && !string.IsNullOrWhiteSpace(src.VersionRegex) && !IsValidRegex(src.VersionRegex))
+            if (src.VersionSource == VersionSourceMode.BuildNumberRegex)
             {
-                failures.Add($"{prefix}:VersionRegex ('{src.VersionRegex}') is not a valid regular expression.");
+                if (string.IsNullOrWhiteSpace(src.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex is required when VersionSource is BuildNumberRegex.");
+                }
+                else if (!IsValidRegex(src.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex ('{src.VersionRegex}') is not a valid regular expression.");
+                }
             }
         }
 

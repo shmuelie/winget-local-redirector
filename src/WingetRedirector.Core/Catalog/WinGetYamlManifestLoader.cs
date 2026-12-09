@@ -187,12 +187,29 @@ public static class WinGetYamlManifestLoader
             }
         }
 
-        foreach (List<RawWinGetYaml> group in yamlByPkgVersion.Values)
+        Dictionary<(string Id, string Version), ParsedWinGetYamlManifest> mergedResults = [];
+        foreach (ParsedWinGetYamlManifest jsonManifest in results)
         {
-            results.Add(BuildFromRawDocuments(group));
+            if (string.IsNullOrWhiteSpace(jsonManifest.PackageIdentifier))
+            {
+                continue;
+            }
+
+            var key = (jsonManifest.PackageIdentifier.ToLowerInvariant(), (jsonManifest.PackageVersion ?? string.Empty).ToLowerInvariant());
+            mergedResults.TryAdd(key, jsonManifest);
         }
 
-        return results;
+        foreach (List<RawWinGetYaml> group in yamlByPkgVersion.Values)
+        {
+            ParsedWinGetYamlManifest yamlManifest = BuildFromRawDocuments(group);
+            if (!string.IsNullOrWhiteSpace(yamlManifest.PackageIdentifier))
+            {
+                var key = (yamlManifest.PackageIdentifier.ToLowerInvariant(), (yamlManifest.PackageVersion ?? string.Empty).ToLowerInvariant());
+                mergedResults.TryAdd(key, yamlManifest);
+            }
+        }
+
+        return mergedResults.Values.ToList();
     }
 
     public static ParsedWinGetYamlManifest ParseDocuments(IEnumerable<string> yamlDocuments)

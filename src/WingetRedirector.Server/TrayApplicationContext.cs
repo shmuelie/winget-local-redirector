@@ -82,6 +82,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private async Task SignInAsync()
     {
+        bool anyChanged = false;
         try
         {
             RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
@@ -93,16 +94,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 .Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 tokenProvider.Invalidate(tenant);
+                anyChanged = true;
                 _ = await tokenProvider.InteractiveSignInAsync(tenant).ConfigureAwait(true);
             }
 
-            _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
             _notifyIcon.ShowBalloonTip(2500, "WinGet Local Redirector", "Azure DevOps sign-in succeeded.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Azure DevOps interactive sign-in failed.");
             _notifyIcon.ShowBalloonTip(4000, "WinGet Local Redirector", $"Sign-in failed: {ex.Message}", ToolTipIcon.Error);
+        }
+        finally
+        {
+            if (anyChanged)
+            {
+                _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
+            }
         }
     }
 

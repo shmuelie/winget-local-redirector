@@ -102,10 +102,11 @@ public static class Program
 
         if (configureBuilder is null)
         {
-            string? urlsArg = ExtractUrlsValue(args, builder.Configuration);
-            if (!string.IsNullOrWhiteSpace(urlsArg))
+            string? effectiveUrls = builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)
+                ?? builder.Configuration[WebHostDefaults.ServerUrlsKey];
+            if (!string.IsNullOrWhiteSpace(effectiveUrls))
             {
-                ValidateLoopbackHttpsUrls(urlsArg);
+                ValidateLoopbackHttpsUrls(effectiveUrls);
             }
             else
             {
@@ -166,23 +167,6 @@ public static class Program
                 throw new InvalidOperationException($"Non-loopback server URL '{rawUrl}' is rejected. Binding is restricted to loopback addresses.");
             }
         }
-    }
-
-    private static string? ExtractUrlsValue(string[] args, IConfiguration configuration)
-    {
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i].StartsWith("--urls=", StringComparison.OrdinalIgnoreCase))
-            {
-                return args[i][7..];
-            }
-            if (args[i].Equals("--urls", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-            {
-                return args[i + 1];
-            }
-        }
-
-        return configuration[WebHostDefaults.ServerUrlsKey];
     }
 
     private static void TryWriteStartupError(Exception ex)
