@@ -48,14 +48,14 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         WriteIndented = true,
     };
 
-    private const int LockStripeCount = 256;
     private readonly IOptionsMonitor<RedirectorOptions> _options;
     private readonly ILogger<JsonFileMetadataCache> _logger;
     private readonly ConcurrentDictionary<string, InspectedEntry> _inspected = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoBuildInfo>>> _builds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoArtifactFileEntry>>> _artifactFiles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _ephemeral = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim[] _lockStripes = Enumerable.Range(0, LockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly ConcurrentDictionary<string, object> _inFlight = new(StringComparer.Ordinal);
+    private readonly Lock _stateLock = new();
     private readonly Lock _persistenceLock = new();
     private long _discoveryGeneration;
 
@@ -92,13 +92,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             .ToList();
     }
 
-    private SemaphoreSlim GetStripeLock(string key)
-    {
-        uint hash = (uint)StringComparer.Ordinal.GetHashCode(key);
-        return _lockStripes[hash % LockStripeCount];
-    }
-
-    public async Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
+    public Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
         Func<CancellationToken, Task<InspectedArtifactMetadata>> factory,
         CancellationToken cancellationToken = default)
@@ -106,88 +100,104 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         if (_inspected.TryGetValue(key, out InspectedEntry? existing))
         {
             existing.Touch();
-            return existing.Metadata;
+            return Task.FromResult(existing.Metadata);
         }
 
-        SemaphoreSlim gate = GetStripeLock(key);
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_inspected.TryGetValue(key, out existing))
+        return CoalesceAsync(
+            "inspected:" + key,
+            async () =>
             {
-                existing.Touch();
-                return existing.Metadata;
-            }
+                if (_inspected.TryGetValue(key, out InspectedEntry? cached))
+                {
+                    cached.Touch();
+                    return cached.Metadata;
+                }
 
-            InspectedArtifactMetadata created = await factory(cancellationToken).ConfigureAwait(false);
-            _inspected[key] = new InspectedEntry(created);
-            PruneInspectedEntries();
-            SaveToDisk();
-            return created;
-        }
-        finally
-        {
-            gate.Release();
-        }
+                InspectedArtifactMetadata created = await factory(cancellationToken).ConfigureAwait(false);
+                lock (_stateLock)
+                {
+                    _inspected[key] = new InspectedEntry(created);
+                    PruneInspectedEntries();
+                }
+                SaveToDisk();
+                return created;
+            },
+            cancellationToken);
     }
 
-    public async Task<T> GetOrCreateArtifactMetadataAsync<T>(
+    public Task<T> GetOrCreateArtifactMetadataAsync<T>(
         string key,
         Func<CancellationToken, Task<T>> factory,
         CancellationToken cancellationToken = default) where T : class
     {
-        if (_ephemeral.TryGetValue(key, out object? existing) && existing is T typed)
+        long generation;
+        lock (_stateLock)
         {
-            return typed;
+            if (_ephemeral.TryGetValue(key, out object? existing) && existing is T typed)
+            {
+                return Task.FromResult(typed);
+            }
+            generation = _discoveryGeneration;
         }
 
-        SemaphoreSlim gate = GetStripeLock(key);
-        long generation = Interlocked.Read(ref _discoveryGeneration);
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_ephemeral.TryGetValue(key, out existing) && existing is T typedAgain)
+        return CoalesceAsync(
+            $"ephemeral:{generation}:{key}",
+            async () =>
             {
-                return typedAgain;
-            }
+                lock (_stateLock)
+                {
+                    if (_discoveryGeneration == generation && _ephemeral.TryGetValue(key, out object? existing) && existing is T typedAgain)
+                    {
+                        return typedAgain;
+                    }
+                }
 
-            T created = await factory(cancellationToken).ConfigureAwait(false);
-            if (Interlocked.Read(ref _discoveryGeneration) == generation)
-            {
-                _ephemeral[key] = created;
-            }
-            return created;
-        }
-        finally
-        {
-            gate.Release();
-        }
+                T created = await factory(cancellationToken).ConfigureAwait(false);
+                lock (_stateLock)
+                {
+                    if (_discoveryGeneration == generation)
+                    {
+                        _ephemeral[key] = created;
+                    }
+                }
+                return created;
+            },
+            cancellationToken);
     }
 
     public Task<IReadOnlyList<AdoBuildInfo>> GetOrFetchBuildsAsync(
         string key,
         Func<CancellationToken, Task<IReadOnlyList<AdoBuildInfo>>> factory,
         CancellationToken cancellationToken = default)
-        => GetOrFetchTimedAsync(_builds, key, factory, cancellationToken);
+        => GetOrFetchTimedAsync(_builds, "builds", key, factory, cancellationToken);
 
     public Task<IReadOnlyList<AdoArtifactFileEntry>> GetOrListArtifactFilesAsync(
         string key,
         Func<CancellationToken, Task<IReadOnlyList<AdoArtifactFileEntry>>> factory,
         CancellationToken cancellationToken = default)
-        => GetOrFetchTimedAsync(_artifactFiles, key, factory, cancellationToken);
+        => GetOrFetchTimedAsync(_artifactFiles, "files", key, factory, cancellationToken);
 
     public void InvalidateDiscoveryCache()
     {
-        Interlocked.Increment(ref _discoveryGeneration);
-        _builds.Clear();
-        _artifactFiles.Clear();
-        _ephemeral.Clear();
+        lock (_stateLock)
+        {
+            _discoveryGeneration++;
+            _builds.Clear();
+            _artifactFiles.Clear();
+            _ephemeral.Clear();
+        }
     }
 
     public void Clear()
     {
-        _inspected.Clear();
-        InvalidateDiscoveryCache();
+        lock (_stateLock)
+        {
+            _inspected.Clear();
+            _discoveryGeneration++;
+            _builds.Clear();
+            _artifactFiles.Clear();
+            _ephemeral.Clear();
+        }
 
         lock (_persistenceLock)
         {
@@ -203,6 +213,25 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             {
                 _logger.LogWarning(ex, "Failed to delete metadata cache file at {Path}.", path);
             }
+        }
+    }
+
+    private async Task<T> CoalesceAsync<T>(
+        string flightKey,
+        Func<Task<T>> operation,
+        CancellationToken cancellationToken)
+    {
+        var lazy = (Lazy<Task<T>>)_inFlight.GetOrAdd(
+            flightKey,
+            _ => new Lazy<Task<T>>(operation, LazyThreadSafetyMode.ExecutionAndPublication));
+
+        try
+        {
+            return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _inFlight.TryRemove(new KeyValuePair<string, object>(flightKey, lazy));
         }
     }
 
@@ -225,42 +254,53 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         }
     }
 
-    private async Task<T> GetOrFetchTimedAsync<T>(
+    private Task<T> GetOrFetchTimedAsync<T>(
         ConcurrentDictionary<string, TimedCacheEntry<T>> cache,
+        string cacheKind,
         string key,
         Func<CancellationToken, Task<T>> factory,
         CancellationToken cancellationToken)
     {
         TimeSpan ttl = TimeSpan.FromSeconds(Math.Max(0, _options.CurrentValue.MetadataCacheTtlSeconds));
         DateTimeOffset now = DateTimeOffset.UtcNow;
+        long generation;
 
-        if (ttl > TimeSpan.Zero && cache.TryGetValue(key, out TimedCacheEntry<T>? entry) && entry.ExpiresAt > now)
+        lock (_stateLock)
         {
-            return entry.Value;
-        }
-
-        SemaphoreSlim gate = GetStripeLock(key);
-        long generation = Interlocked.Read(ref _discoveryGeneration);
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            now = DateTimeOffset.UtcNow;
-            if (ttl > TimeSpan.Zero && cache.TryGetValue(key, out entry) && entry.ExpiresAt > now)
+            if (ttl > TimeSpan.Zero && cache.TryGetValue(key, out TimedCacheEntry<T>? entry) && entry.ExpiresAt > now)
             {
-                return entry.Value;
+                return Task.FromResult(entry.Value);
             }
+            generation = _discoveryGeneration;
+        }
 
-            T value = await factory(cancellationToken).ConfigureAwait(false);
-            if (ttl > TimeSpan.Zero && Interlocked.Read(ref _discoveryGeneration) == generation)
+        return CoalesceAsync(
+            $"{cacheKind}:{generation}:{key}",
+            async () =>
             {
-                cache[key] = new TimedCacheEntry<T>(value, now + ttl);
-            }
-            return value;
-        }
-        finally
-        {
-            gate.Release();
-        }
+                DateTimeOffset checkNow = DateTimeOffset.UtcNow;
+                lock (_stateLock)
+                {
+                    if (_discoveryGeneration == generation
+                        && ttl > TimeSpan.Zero
+                        && cache.TryGetValue(key, out TimedCacheEntry<T>? entry)
+                        && entry.ExpiresAt > checkNow)
+                    {
+                        return entry.Value;
+                    }
+                }
+
+                T value = await factory(cancellationToken).ConfigureAwait(false);
+                lock (_stateLock)
+                {
+                    if (ttl > TimeSpan.Zero && _discoveryGeneration == generation)
+                    {
+                        cache[key] = new TimedCacheEntry<T>(value, DateTimeOffset.UtcNow + ttl);
+                    }
+                }
+                return value;
+            },
+            cancellationToken);
     }
 
     private void LoadFromDisk()

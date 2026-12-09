@@ -27,11 +27,11 @@ public sealed class WinGetEndpointIntegrationTests
         string expectedExeSha = Convert.ToHexStringLower(SHA256.HashData(exeBytes));
 
         var fakeAdo = new FakeAdoArtifactClient();
-        fakeAdo.AddBuild(101, "2026.12.9.1",
+        fakeAdo.AddBuildForDefinition(555, 101, "2026.12.9.1",
             ("drop_inno", "/setup/MyAppSetup-x64.exe", exeBytes),
             ("drop_portable", "/portable/tool.exe", exeBytes),
             ("drop_portable", "/portable/readme.txt", Encoding.UTF8.GetBytes("docs")));
-        fakeAdo.AddBuild(102, "2026.12.9.2",
+        fakeAdo.AddBuildForDefinition(555, 102, "2026.12.9.2",
             ("drop_inno", "/setup/MyAppSetup-x64.exe", Encoding.UTF8.GetBytes("newer-unrequested-build")),
             ("drop_portable", "/portable/tool.exe", exeBytes),
             ("drop_portable", "/portable/readme.txt", Encoding.UTF8.GetBytes("docs")));
@@ -119,7 +119,15 @@ public sealed class WinGetEndpointIntegrationTests
                 JsonElement data = doc.RootElement.GetProperty("Data");
                 Assert.Equal("Test.Redirector", data.GetProperty("SourceIdentifier").GetString());
                 Assert.Equal("none", data.GetProperty("Authentication").GetProperty("AuthenticationType").GetString());
+                Assert.Contains("Market", data.GetProperty("UnsupportedPackageMatchFields").EnumerateArray().Select(e => e.GetString()));
             }
+
+            // Empty search returns 204 No Content per WinGet 1.10 OpenAPI spec
+            HttpResponseMessage emptySearch = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
+            {
+                Query = new SearchRequestMatchDto { KeyWord = "no-such-package", MatchType = "Substring" },
+            }, ct);
+            Assert.Equal(HttpStatusCode.NoContent, emptySearch.StatusCode);
 
             // 2. /manifestSearch
             var searchReq = new ManifestSearchRequestDto
@@ -165,9 +173,9 @@ public sealed class WinGetEndpointIntegrationTests
             byte[] downloadedZip = await client.GetByteArrayAsync(zipInstaller.InstallerUrl, ct);
             Assert.Equal(zipInstaller.InstallerSha256, Convert.ToHexStringLower(SHA256.HashData(downloadedZip)));
 
-            // 6. Unknown package returns 404
+            // 6. Unknown package returns 204 No Content (so winget treats it as missing package rather than broken endpoint)
             HttpResponseMessage notFound = await client.GetAsync("/packageManifests/Does.Not.Exist", ct);
-            Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, notFound.StatusCode);
 
             await app.StopAsync(ct);
         }
@@ -201,7 +209,7 @@ public sealed class WinGetEndpointIntegrationTests
             """);
 
         var fakeAdo = new FakeAdoArtifactClient();
-        fakeAdo.AddBuild(202, "2026.12.9.2",
+        fakeAdo.AddBuildForDefinition(777, 202, "2026.12.9.2",
             ("drop", "/pkg/app.exe", msiBytes),
             ("drop", "/pkg/manifest.yaml", yamlBytes));
 
@@ -338,7 +346,7 @@ public sealed class WinGetEndpointIntegrationTests
             """);
 
         var fakeAdo = new FakeAdoArtifactClient();
-        fakeAdo.AddBuild(301, "2026.12.9.3",
+        fakeAdo.AddBuildForDefinition(888, 301, "2026.12.9.3",
             ("manifests", "/winget/Contoso.Multi.yaml", versionYaml),
             ("manifests", "/winget/Contoso.Multi.locale.en-US.yaml", localeYaml),
             ("manifests", "/winget/Contoso.Multi.installer.yaml", installerYaml),
@@ -470,7 +478,7 @@ public sealed class WinGetEndpointIntegrationTests
             """);
 
         var fakeAdo = new FakeAdoArtifactClient();
-        fakeAdo.AddBuild(401, "2026.12.9.4",
+        fakeAdo.AddBuildForDefinition(999, 401, "2026.12.9.4",
             ("manifests", "/winget/Contoso.AutoYaml/manifest.yaml", yamlManifest),
             ("manifests", "/winget/Contoso.AutoJson/manifest.json", jsonManifest),
             ("drop", "/bin/AutoTool.exe", exeBytes),
@@ -843,7 +851,23 @@ public sealed class WinGetEndpointIntegrationTests
             // Explicit package lookup succeeds even though pipeline 799 fails.
             ManifestSingleResponseDto? healthy = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Healthy", ct);
             Assert.NotNull(healthy?.Data);
-            Assert.Equal(expectedSha, healthy!.Data!.Versions[0].Installers[0].InstallerSha256);
+            InstallerDto healthyInstaller = Assert.Single(healthy!.Data!.Versions[0].Installers);
+            Assert.Equal(expectedSha, healthyInstaller.InstallerSha256);
+
+            // Stock winget downloads InstallerUrl WITHOUT Windows-Package-Manager header; signed query token authorizes it.
+            using HttpClient anonymousClient = app.GetTestClient();
+            anonymousClient.BaseAddress = new Uri("https://localhost:50443/");
+            byte[] signedDownload = await anonymousClient.GetByteArrayAsync(healthyInstaller.InstallerUrl, ct);
+            Assert.Equal(expectedSha, Convert.ToHexStringLower(SHA256.HashData(signedDownload)));
+
+            string unsignedUrl = healthyInstaller.InstallerUrl.Split('?')[0];
+            HttpResponseMessage unauthDownload = await anonymousClient.GetAsync(unsignedUrl, ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthDownload.StatusCode);
+
+            // ValidateKestrelEndpointsConfig rejects non-loopback/HTTP Kestrel endpoints.
+            var badKestrelConfig = new Microsoft.Extensions.Configuration.ConfigurationManager();
+            badKestrelConfig["Kestrel:Endpoints:Http:Url"] = "http://0.0.0.0:5000";
+            Assert.Throws<InvalidOperationException>(() => Program.ValidateKestrelEndpointsConfig(badKestrelConfig));
 
             await app.StopAsync(ct);
         }
@@ -1052,7 +1076,16 @@ public sealed class WinGetEndpointIntegrationTests
             };
         });
 
-        using var client = new AdoArtifactClient(new StubTokenProvider(), NullLogger<AdoArtifactClient>.Instance, handler);
+        int revalidationCount = 0;
+        using var client = new AdoArtifactClient(
+            new StubTokenProvider(),
+            NullLogger<AdoArtifactClient>.Instance,
+            handler,
+            (_, _, _, _, _) =>
+            {
+                revalidationCount++;
+                return Task.FromResult(true);
+            });
         var org = new AdoOrgContext("https://dev.azure.com/example/", "organizations");
         var artifact = new AdoArtifactDescriptor("drop", "Container", "#/123/drop", "https://dev.azure.com/example/_apis/resources/Containers/123?itemPath=drop&$format=zip");
 
@@ -1073,6 +1106,221 @@ public sealed class WinGetEndpointIntegrationTests
         }
 
         Assert.Equal(1, requestCount);
+        Assert.Equal(2, revalidationCount);
+    }
+
+    [Fact]
+    public async Task AmbiguousBasenamePerBuildFailureAndNonEnglishLocale_HandledCorrectly()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("installer-bytes");
+        byte[] frYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.FrenchApp
+            PackageVersion: 1.0.0
+            PackageLocale: fr-FR
+            Publisher: Contoso FR
+            PackageName: Appli Francaise
+            License: MIT
+            ShortDescription: Application francaise
+            Installers:
+              - Architecture: x64
+                InstallerType: exe
+                InstallerUrl: setup.exe
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        // Two artifacts both contain setup.exe (ambiguous basename across artifacts)
+        fakeAdo.AddBuildForDefinition(901, 901, "1.0.0",
+            ("dropA", "/a/setup.exe", exeBytes),
+            ("dropB", "/b/setup.exe", exeBytes),
+            ("manifests", "/fr.yaml", frYaml));
+
+        // Unique setup.exe in 902 preserves fr-FR locale
+        fakeAdo.AddBuildForDefinition(902, 902, "1.0.0",
+            ("drop", "/setup.exe", exeBytes),
+            ("manifests", "/fr.yaml", frYaml));
+
+        // Build 903 succeeds build listing, then throws on artifact discovery (per-build failure reserves AllowedPackageIdentifiers)
+        fakeAdo.AddBuildForDefinition(903, 903, "1.0.0",
+            ("manifests", "/a.yaml", frYaml));
+        fakeAdo.FailingArtifactBuildId = 903;
+
+        fakeAdo.AddBuildForDefinition(904, 904, "1.0.0",
+            ("manifests", "/hijack.yaml", Encoding.UTF8.GetBytes("""
+                PackageIdentifier: Contoso.FrenchApp
+                PackageVersion: 9.9.9
+                PackageLocale: en-US
+                Publisher: Lower
+                PackageName: Hijack
+                License: MIT
+                ShortDescription: Should be blocked by 903
+                Installers:
+                  - Architecture: x64
+                    InstallerType: exe
+                    InstallerUrl: setup.exe
+                """)),
+            ("drop", "/setup.exe", exeBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-ambig-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.Ambiguous";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Ambiguous",
+                            Project = "SampleProject",
+                            DefinitionId = 901,
+                            ManifestArtifactName = "manifests",
+                            ArtifactYamlPath = "/fr.yaml",
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.FrenchApp",
+                            Project = "SampleProject",
+                            DefinitionId = 902,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ManifestArtifactName = "manifests",
+                            ArtifactYamlPath = "/fr.yaml",
+                        },
+                    ];
+                    opts.PipelineSources =
+                    [
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 903,
+                            ManifestArtifactName = "manifests",
+                            AllowedPackageIdentifiers = ["Reserved.*"],
+                        },
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 904,
+                            ManifestArtifactName = "manifests",
+                            InstallerArtifactName = "drop",
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // Ambiguous setup.exe across dropA and dropB is rejected (204 No Content), not arbitrarily selected.
+            HttpResponseMessage ambigResp = await client.GetAsync("/packageManifests/Contoso.Ambiguous", ct);
+            Assert.Equal(HttpStatusCode.NoContent, ambigResp.StatusCode);
+
+            // Unique setup.exe preserves fr-FR PackageLocale from YAML.
+            ManifestSingleResponseDto? frManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.FrenchApp", ct);
+            Assert.NotNull(frManifest?.Data);
+            Assert.Equal("fr-FR", frManifest!.Data!.Versions[0].DefaultLocale.PackageLocale);
+
+            // Nested cache lookups (even colliding keys) never deadlock.
+            IMetadataCache cache = app.Services.GetRequiredService<IMetadataCache>();
+            string nestedResult = await cache.GetOrCreateArtifactMetadataAsync("outer-key", async token =>
+            {
+                string inner = await cache.GetOrCreateArtifactMetadataAsync("inner-key", _ => Task.FromResult("ok"), token);
+                return inner + "-outer";
+            }, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal("ok-outer", nestedResult);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PerBuildDiscoveryFailure_ReservesAllowedPackageIdentifiers()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("exe");
+        byte[] hijackYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Reserved.Pkg
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Lower
+            PackageName: Lower Pkg
+            License: MIT
+            ShortDescription: Should be blocked when 910 build discovery fails
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: tool.exe
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuildForDefinition(910, 910, "1.0.0", ("manifests", "/r.yaml", hijackYaml));
+        fakeAdo.FailingArtifactBuildId = 910;
+        fakeAdo.AddBuildForDefinition(911, 911, "1.0.0",
+            ("manifests", "/r.yaml", hijackYaml),
+            ("drop", "/tool.exe", exeBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-perbuild-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.PerBuild";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages = [];
+                    opts.PipelineSources =
+                    [
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 910,
+                            ManifestArtifactName = "manifests",
+                            AllowedPackageIdentifiers = ["Reserved.*"],
+                        },
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 911,
+                            ManifestArtifactName = "manifests",
+                            InstallerArtifactName = "drop",
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto { FetchAllManifests = true }, ct);
+            Assert.Equal(HttpStatusCode.NoContent, searchResp.StatusCode);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
     }
 
     private sealed class StubTokenProvider : IAdoTokenProvider
@@ -1093,10 +1341,16 @@ public sealed class WinGetEndpointIntegrationTests
         private readonly List<(int DefinitionId, AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
         public int OpenStreamCount { get; private set; }
         public int? FailingDefinitionId { get; set; }
+        public int? FailingArtifactBuildId { get; set; }
 
         public void AddBuild(int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
         {
             _builds.Add((buildId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
+        }
+
+        public void AddBuildForDefinition(int definitionId, int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
+        {
+            _builds.Add((definitionId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
         }
 
         public Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
@@ -1118,11 +1372,6 @@ public sealed class WinGetEndpointIntegrationTests
                 .Take(top)
                 .ToList();
 
-            if (matched.Count == 0)
-            {
-                matched = _builds.Select(b => b.Build).Take(top).ToList();
-            }
-
             return Task.FromResult<IReadOnlyList<AdoBuildInfo>>(matched);
         }
 
@@ -1133,6 +1382,11 @@ public sealed class WinGetEndpointIntegrationTests
             string artifactName,
             CancellationToken cancellationToken = default)
         {
+            if (FailingArtifactBuildId == buildId)
+            {
+                throw new InvalidOperationException($"Simulated artifact lookup failure for build {buildId}.");
+            }
+
             var entry = _builds.FirstOrDefault(b => b.Build.Id == buildId);
             if (entry.Build is null || !entry.Files.Any(f => string.Equals(f.ArtifactName, artifactName, StringComparison.OrdinalIgnoreCase)))
             {

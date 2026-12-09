@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Cache;
@@ -37,8 +39,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = _ownerForm.Handle;
         windowProvider.SetWindowHandle(_ownerForm.Handle);
 
-        RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-        string serverUrl = $"https://localhost:{opts.Port}";
+        string serverUrl = ResolveDisplayServerUrl();
 
         _statusItem = new ToolStripMenuItem($"Listening on {serverUrl}") { Enabled = false };
 
@@ -69,15 +70,31 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        _statusItem.Text = $"https://localhost:{opts.Port} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
+        _statusItem.Text = $"{ResolveDisplayServerUrl()} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
     }
 
     private void CopyWinGetSourceAddCommand()
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-        string cmd = $"winget source add -n \"{opts.SourceIdentifier}\" -a \"https://localhost:{opts.Port}\" -t \"Microsoft.Rest\"";
+        string serverUrl = ResolveDisplayServerUrl();
+        string cmd = string.IsNullOrEmpty(opts.CallerHeaderSecret)
+            ? $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\""
+            : $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\" --header \"{opts.CallerHeaderSecret}\"";
         Clipboard.SetText(cmd);
         _notifyIcon.ShowBalloonTip(2500, "WinGet Local Redirector", $"Copied command to clipboard:\n{cmd}", ToolTipIcon.Info);
+    }
+
+    private string ResolveDisplayServerUrl()
+    {
+        IServerAddressesFeature? addresses = _app.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>();
+        string? bound = addresses?.Addresses.FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(bound) && Uri.TryCreate(bound, UriKind.Absolute, out Uri? uri))
+        {
+            return $"https://localhost:{uri.Port}";
+        }
+
+        RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+        return $"https://localhost:{opts.Port}";
     }
 
     private async Task SignInAsync()
@@ -169,12 +186,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _ownerForm.Dispose();
-        _ = Task.Run(async () =>
+        try
         {
-            await _app.StopAsync().ConfigureAwait(false);
-            await _app.DisposeAsync().ConfigureAwait(false);
-        });
-        ExitThread();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            _app.StopAsync(cts.Token).GetAwaiter().GetResult();
+            _app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error during graceful tray host shutdown.");
+        }
+        finally
+        {
+            ExitThread();
+        }
     }
 
     protected override void Dispose(bool disposing)

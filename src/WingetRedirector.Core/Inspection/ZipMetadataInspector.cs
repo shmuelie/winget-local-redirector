@@ -125,6 +125,9 @@ internal sealed class ZipMetadataInspector(
                         "Configured NestedInstallerFile '{RelativePath}' was not found inside archive '{ArchiveName}'.",
                         item.RelativeFilePath,
                         originalFileName);
+                    throw new FileNotFoundException(
+                        $"Configured NestedInstallerFile '{item.RelativeFilePath}' was not found inside archive '{originalFileName}'.",
+                        item.RelativeFilePath);
                 }
 
                 configured.Add(new NestedInstallerFileDto

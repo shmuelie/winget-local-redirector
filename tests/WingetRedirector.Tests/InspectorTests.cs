@@ -202,6 +202,30 @@ public sealed class InspectorTests
         }
     }
 
+    [Fact]
+    public async Task ZipInspector_ThrowsWhenConfiguredNestedInstallerFileIsMissing()
+    {
+        await using var zipStream = new MemoryStream();
+        await DeterministicZipBuilder.WriteDeterministicZipAsync(
+            zipStream,
+            [new("other.txt", _ => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes("hi"))))],
+            TestContext.Current.CancellationToken);
+        zipStream.Position = 0;
+
+        var inspector = new CompositeInstallerInspector();
+        await Assert.ThrowsAsync<FileNotFoundException>(() => inspector.InspectStreamAsync(
+            zipStream,
+            "missing-nested.zip",
+            new()
+            {
+                ArtifactName = "drop",
+                InstallerType = "zip",
+                NestedInstallerType = "portable",
+                NestedInstallerFiles = [new() { RelativeFilePath = "missing/tool.exe" }],
+            },
+            TestContext.Current.CancellationToken));
+    }
+
     private static unsafe void CreateSampleMsi(string tempMsi)
     {
         MSIHANDLE db = default;

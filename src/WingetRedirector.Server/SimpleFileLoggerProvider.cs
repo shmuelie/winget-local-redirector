@@ -9,6 +9,7 @@ internal sealed class SimpleFileLoggerProvider : ILoggerProvider
     private readonly string _logPath;
     private readonly Lock _writeLock = new();
     private readonly ConcurrentDictionary<string, SimpleFileLogger> _loggers = new(StringComparer.Ordinal);
+    private int _reportedWriteFailure;
 
     public SimpleFileLoggerProvider(string logPath)
     {
@@ -41,6 +42,11 @@ internal sealed class SimpleFileLoggerProvider : ILoggerProvider
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (Interlocked.Exchange(ref _reportedWriteFailure, 1) == 0)
+                {
+                    Console.Error.WriteLine($"SimpleFileLoggerProvider failed writing '{_logPath}': {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine($"SimpleFileLoggerProvider failed writing '{_logPath}': {ex}");
+                }
             }
         }
     }

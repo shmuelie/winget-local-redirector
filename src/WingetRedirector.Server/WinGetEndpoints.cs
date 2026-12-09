@@ -33,7 +33,7 @@ public static class WinGetEndpoints
             }
 
             ManifestSearchResultDto result = await catalog.SearchAsync(request, cancellationToken).ConfigureAwait(false);
-            return Results.Ok(result);
+            return result.Data.Count == 0 ? Results.NoContent() : Results.Ok(result);
         });
 
         endpoints.MapGet("/packageManifests/{packageIdentifier}", async (
@@ -58,14 +58,7 @@ public static class WinGetEndpoints
 
             if (manifest is null)
             {
-                return Results.NotFound(new WinGetErrorDto[]
-                {
-                    new()
-                    {
-                        ErrorCode = 404,
-                        ErrorMessage = $"Package manifest '{packageIdentifier}' was not found.",
-                    },
-                });
+                return Results.NoContent();
             }
 
             return Results.Ok(manifest);
@@ -78,12 +71,19 @@ public static class WinGetEndpoints
             string packageIdentifier,
             int buildId,
             string installerKey,
+            [FromQuery(Name = "sig")] string? sig,
+            [FromQuery(Name = "exp")] string? exp,
             HttpContext httpContext,
             IOptionsMonitor<RedirectorOptions> options,
             ICatalogService catalog,
             CancellationToken cancellationToken) =>
         {
-            if (!IsCallerAuthorized(httpContext, options.CurrentValue.CallerHeaderSecret))
+            string? secret = options.CurrentValue.CallerHeaderSecret;
+            bool authorized = IsCallerAuthorized(httpContext, secret)
+                || (!string.IsNullOrEmpty(secret)
+                    && ArtifactUrlSignature.Verify(secret, packageIdentifier, buildId, installerKey, sig, exp));
+
+            if (!authorized)
             {
                 httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;

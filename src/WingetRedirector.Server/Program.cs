@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using WingetRedirector.Core;
 using WingetRedirector.Core.Ado;
@@ -21,7 +23,7 @@ public static class Program
         "redirector.log");
 
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
         bool consoleMode = args.Contains("--console", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
@@ -33,9 +35,18 @@ public static class Program
 
         if (consoleMode)
         {
-            WebApplication app = BuildWebApplication(filteredArgs, useTrayParentWindow: false);
-            app.Run();
-            return;
+            try
+            {
+                WebApplication app = BuildWebApplication(filteredArgs, useTrayParentWindow: false);
+                app.Run();
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                TryWriteStartupError(ex);
+                Console.Error.WriteLine($"WinGet Local Redirector failed to start: {ex.Message}");
+                return 1;
+            }
         }
 
         ApplicationConfiguration.Initialize();
@@ -47,7 +58,7 @@ public static class Program
                 "WinGet Local Redirector",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
-            return;
+            return 0;
         }
 
         try
@@ -58,6 +69,7 @@ public static class Program
             trayApp.StartAsync().GetAwaiter().GetResult();
             using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath, DefaultLogFilePath);
             Application.Run(context);
+            return 0;
         }
         catch (Exception ex)
         {
@@ -67,6 +79,7 @@ public static class Program
                 "WinGet Local Redirector",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+            return 1;
         }
     }
 
@@ -102,13 +115,15 @@ public static class Program
 
         if (configureBuilder is null)
         {
+            ValidateKestrelEndpointsConfig(builder.Configuration);
+
             string? effectiveUrls = builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)
                 ?? builder.Configuration[WebHostDefaults.ServerUrlsKey];
             if (!string.IsNullOrWhiteSpace(effectiveUrls))
             {
                 ValidateLoopbackHttpsUrls(effectiveUrls);
             }
-            else
+            else if (!builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
             {
                 int port = builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443;
                 X509Certificate2? devCert = FindAspNetDevCertificate();
@@ -141,8 +156,41 @@ public static class Program
         }
 
         WebApplication app = builder.Build();
+        if (configureBuilder is null)
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                IServerAddressesFeature? addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+                if (addresses is not null && addresses.Addresses.Count > 0)
+                {
+                    try
+                    {
+                        ValidateLoopbackHttpsUrls(string.Join(';', addresses.Addresses));
+                    }
+                    catch (Exception ex)
+                    {
+                        app.Logger.LogCritical(ex, "Stopping server due to non-loopback or insecure listener configuration.");
+                        app.Lifetime.StopApplication();
+                    }
+                }
+            });
+        }
+
         app.MapWinGetSourceEndpoints();
         return app;
+    }
+
+    internal static void ValidateKestrelEndpointsConfig(IConfiguration configuration)
+    {
+        foreach (IConfigurationSection endpoint in configuration.GetSection("Kestrel:Endpoints").GetChildren())
+        {
+            string? url = endpoint["Url"];
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new InvalidOperationException($"Kestrel:Endpoints:{endpoint.Key} must specify a loopback HTTPS Url.");
+            }
+            ValidateLoopbackHttpsUrls(url);
+        }
     }
 
     internal static void ValidateLoopbackHttpsUrls(string urlsValue)
@@ -182,6 +230,8 @@ public static class Program
         }
         catch (Exception logEx) when (logEx is IOException or UnauthorizedAccessException)
         {
+            Console.Error.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx.Message}");
+            System.Diagnostics.Debug.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx}");
         }
     }
 

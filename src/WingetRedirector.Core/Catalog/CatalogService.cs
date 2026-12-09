@@ -48,6 +48,7 @@ internal sealed class CatalogService(
 {
     private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0"];
     private static readonly IReadOnlyList<string> UnsupportedQueryParams = ["Channel", "Market"];
+    private static readonly IReadOnlyList<string> UnsupportedMatchFields = ["Market"];
 
     public InformationResponseData GetInformation()
     {
@@ -56,6 +57,7 @@ internal sealed class CatalogService(
         {
             SourceIdentifier = opts.SourceIdentifier,
             ServerSupportedVersions = SupportedContractVersions,
+            UnsupportedPackageMatchFields = UnsupportedMatchFields,
             UnsupportedQueryParameters = UnsupportedQueryParams,
             Authentication = new SourceAuthenticationDto { AuthenticationType = "none" },
         };
@@ -361,7 +363,7 @@ internal sealed class CatalogService(
         }
 
         List<InstallerDto> installerDtos = resolvedInstallers
-            .Select(resolved => BuildInstallerDto(pkg, build, resolved, baseUrl))
+            .Select(resolved => BuildInstallerDto(pkg, build, resolved, baseUrl, optionsMonitor.CurrentValue.CallerHeaderSecret))
             .ToList();
 
         string? firstName = resolvedInstallers.Select(r => r.Inspected.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
@@ -370,10 +372,11 @@ internal sealed class CatalogService(
         versions.Add(new PackageVersionDto
         {
             PackageVersion = resolvedVersion,
+            // Channel is intentionally omitted: winget ManifestValidation rejects non-empty Channel (0x8a150039).
             Channel = null,
             DefaultLocale = new DefaultLocaleDto
             {
-                PackageLocale = pkg.PackageLocale,
+                PackageLocale = pkg.PackageLocale ?? effectiveYaml?.PackageLocale ?? "en-US",
                 Publisher = pkg.Publisher ?? effectiveYaml?.Publisher ?? firstPublisher ?? "Unknown",
                 PublisherUrl = pkg.PublisherUrl ?? effectiveYaml?.PublisherUrl,
                 PackageName = pkg.PackageName ?? effectiveYaml?.PackageName ?? firstName ?? pkg.PackageIdentifier,
@@ -559,6 +562,7 @@ internal sealed class CatalogService(
                     cancellationToken).ConfigureAwait(false);
 
                 Dictionary<string, Dictionary<int, List<ParsedWinGetYamlManifest>>> discoveredByPkg = new(StringComparer.OrdinalIgnoreCase);
+                bool anyBuildDiscoveryFailed = false;
 
                 foreach (AdoBuildInfo build in builds)
                 {
@@ -570,6 +574,7 @@ internal sealed class CatalogService(
                     }
                     catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
+                        anyBuildDiscoveryFailed = true;
                         logger.LogWarning(
                             ex,
                             "Failed discovering manifests in build {BuildId} for pipeline {Project}/{DefinitionId}.",
@@ -634,7 +639,7 @@ internal sealed class CatalogService(
                     var synthetic = new PackageMappingConfig
                     {
                         PackageIdentifier = pkgId,
-                        PackageLocale = latest?.PackageLocale ?? "en-US",
+                        PackageLocale = latest?.PackageLocale,
                         Organization = source.Organization,
                         TenantId = source.TenantId,
                         Project = source.Project,
@@ -650,6 +655,11 @@ internal sealed class CatalogService(
 
                     entries.Add(new CatalogPackageEntry(synthetic, byBuild, source.InstallerArtifactName));
                     claimedIds.Add(pkgId);
+                }
+
+                if (anyBuildDiscoveryFailed && source.AllowedPackageIdentifiers is { Count: > 0 })
+                {
+                    failedOwnerPatterns.AddRange(source.AllowedPackageIdentifiers);
                 }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -793,10 +803,21 @@ internal sealed class CatalogService(
             else
             {
                 string cacheKey = BuildInspectionCacheKey(org, pkg, build.Id, target.Mapping);
-                inspected = await metadataCache.GetOrComputeInspectedMetadataAsync(
-                    cacheKey,
-                    ct => InspectTargetAsync(org, pkg, build, target, ct),
-                    cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    inspected = await metadataCache.GetOrComputeInspectedMetadataAsync(
+                        cacheKey,
+                        ct => InspectTargetAsync(org, pkg, build, target, ct),
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (FileNotFoundException ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Skipping installer '{FilePath}' for {PackageIdentifier} build {BuildId} due to missing nested installer file.",
+                        target.Files[0].Path, pkg.PackageIdentifier, build.Id);
+                    continue;
+                }
 
                 yamlInstaller ??= MatchYamlInstaller(yaml, target.Mapping, inspected);
             }
@@ -987,12 +1008,14 @@ internal sealed class CatalogService(
         List<ResolvedInstallerTarget> targets = [];
         foreach (YamlInstallerTemplate yamlInstaller in yamlInstallers)
         {
-            (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File, bool IsExact)? match = MatchYamlInstallerToArtifactFile(yamlInstaller, artifactInventories);
+            (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)? match = MatchYamlInstallerToArtifactFile(
+                yamlInstaller,
+                artifactInventories,
+                pkg.PackageIdentifier,
+                build.Id,
+                logger);
             if (match is null)
             {
-                logger.LogWarning(
-                    "Skipping manifest installer for {PackageIdentifier} build {BuildId}: URL/target '{InstallerUrl}' did not match any ADO build artifact file.",
-                    pkg.PackageIdentifier, build.Id, yamlInstaller.InstallerUrl ?? "<unspecified>");
                 continue;
             }
 
@@ -1008,15 +1031,18 @@ internal sealed class CatalogService(
             };
 
             string targetKey = BuildStableTargetKey(match.Value.Artifact.Name, match.Value.File.Path);
-            targets.Add(new ResolvedInstallerTarget(syntheticMapping, match.Value.Artifact, [match.Value.File], IsFolderZip: false, AllowHashTrust: match.Value.IsExact, targetKey, YamlOverride: yamlInstaller));
+            targets.Add(new ResolvedInstallerTarget(syntheticMapping, match.Value.Artifact, [match.Value.File], IsFolderZip: false, AllowHashTrust: true, targetKey, YamlOverride: yamlInstaller));
         }
 
         return targets;
     }
 
-    private static (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File, bool IsExact)? MatchYamlInstallerToArtifactFile(
+    private static (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)? MatchYamlInstallerToArtifactFile(
         YamlInstallerTemplate yamlInstaller,
-        List<(AdoArtifactDescriptor Artifact, IReadOnlyList<AdoArtifactFileEntry> Files)> inventories)
+        List<(AdoArtifactDescriptor Artifact, IReadOnlyList<AdoArtifactFileEntry> Files)> inventories,
+        string packageIdentifier,
+        int buildId,
+        ILogger logger)
     {
         if (!string.IsNullOrWhiteSpace(yamlInstaller.InstallerUrl))
         {
@@ -1033,14 +1059,30 @@ internal sealed class CatalogService(
 
             string targetFileName = Path.GetFileName(normalizedRel);
 
+            List<(AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)> exactMatches = [];
             foreach ((AdoArtifactDescriptor artifact, IReadOnlyList<AdoArtifactFileEntry> files) in inventories)
             {
-                AdoArtifactFileEntry? exact = files.FirstOrDefault(f =>
-                    string.Equals(f.Path, normalizedRel, StringComparison.OrdinalIgnoreCase));
-                if (exact is not null)
+                foreach (AdoArtifactFileEntry file in files)
                 {
-                    return (artifact, exact, IsExact: true);
+                    if (string.Equals(file.Path, normalizedRel, StringComparison.OrdinalIgnoreCase))
+                    {
+                        exactMatches.Add((artifact, file));
+                    }
                 }
+            }
+
+            if (exactMatches.Count == 1)
+            {
+                return exactMatches[0];
+            }
+
+            if (exactMatches.Count > 1)
+            {
+                logger.LogWarning(
+                    "Ambiguous exact path match for {PackageIdentifier} build {BuildId} URL '{InstallerUrl}': {Candidates}",
+                    packageIdentifier, buildId, yamlInstaller.InstallerUrl,
+                    string.Join(", ", exactMatches.Select(m => $"{m.Artifact.Name}:{m.File.Path}")));
+                return null;
             }
 
             if (!string.IsNullOrWhiteSpace(targetFileName))
@@ -1057,12 +1099,24 @@ internal sealed class CatalogService(
                     }
                 }
 
-                if (nameMatches.Count > 0)
+                if (nameMatches.Count == 1)
                 {
-                    return (nameMatches[0].Artifact, nameMatches[0].File, IsExact: nameMatches.Count == 1);
+                    return nameMatches[0];
+                }
+
+                if (nameMatches.Count > 1)
+                {
+                    logger.LogWarning(
+                        "Ambiguous basename match for {PackageIdentifier} build {BuildId} URL '{InstallerUrl}': {Candidates}",
+                        packageIdentifier, buildId, yamlInstaller.InstallerUrl,
+                        string.Join(", ", nameMatches.Select(m => $"{m.Artifact.Name}:{m.File.Path}")));
+                    return null;
                 }
             }
 
+            logger.LogWarning(
+                "Skipping manifest installer for {PackageIdentifier} build {BuildId}: URL '{InstallerUrl}' did not match any ADO build artifact file.",
+                packageIdentifier, buildId, yamlInstaller.InstallerUrl);
             return null;
         }
 
@@ -1091,6 +1145,9 @@ internal sealed class CatalogService(
 
         if (heuristicMatches.Count == 0)
         {
+            logger.LogWarning(
+                "Skipping manifest installer for {PackageIdentifier} build {BuildId}: no artifact files matched expected extensions.",
+                packageIdentifier, buildId);
             return null;
         }
 
@@ -1099,13 +1156,31 @@ internal sealed class CatalogService(
             List<(AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)> archMatches = heuristicMatches
                 .Where(m => Path.GetFileName(m.File.Path).Contains(arch, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            if (archMatches.Count > 0)
+            if (archMatches.Count == 1)
             {
-                return (archMatches[0].Artifact, archMatches[0].File, IsExact: archMatches.Count == 1);
+                return archMatches[0];
+            }
+
+            if (archMatches.Count > 1)
+            {
+                logger.LogWarning(
+                    "Ambiguous architecture heuristic match ({Architecture}) for {PackageIdentifier} build {BuildId}: {Candidates}",
+                    arch, packageIdentifier, buildId,
+                    string.Join(", ", archMatches.Select(m => $"{m.Artifact.Name}:{m.File.Path}")));
+                return null;
             }
         }
 
-        return (heuristicMatches[0].Artifact, heuristicMatches[0].File, IsExact: heuristicMatches.Count == 1);
+        if (heuristicMatches.Count == 1)
+        {
+            return heuristicMatches[0];
+        }
+
+        logger.LogWarning(
+            "Ambiguous heuristic installer match for {PackageIdentifier} build {BuildId} (specify InstallerUrl or explicit Installers): {Candidates}",
+            packageIdentifier, buildId,
+            string.Join(", ", heuristicMatches.Select(m => $"{m.Artifact.Name}:{m.File.Path}")));
+        return null;
     }
 
     private async Task<IReadOnlyList<ParsedWinGetYamlManifest>> TryLoadArtifactManifestsAsync(
@@ -1352,7 +1427,8 @@ internal sealed class CatalogService(
         PackageMappingConfig pkg,
         AdoBuildInfo build,
         ResolvedInstallerEntry entry,
-        string baseUrl)
+        string baseUrl,
+        string? callerHeaderSecret)
     {
         InstallerMappingConfig cfg = entry.Mapping;
         InspectedArtifactMetadata inspected = entry.Inspected;
@@ -1361,6 +1437,12 @@ internal sealed class CatalogService(
         string installerType = cfg.InstallerType ?? yaml?.InstallerType ?? inspected.InstallerType ?? InferInstallerType(entry.PrimaryFile.Path);
         string architecture = cfg.Architecture ?? yaml?.Architecture ?? inspected.Architecture ?? "neutral";
         string url = $"{baseUrl.TrimEnd('/')}/artifacts/{Uri.EscapeDataString(pkg.PackageIdentifier)}/{build.Id}/{entry.TargetKey}";
+        if (!string.IsNullOrEmpty(callerHeaderSecret))
+        {
+            long expires = DateTimeOffset.UtcNow.AddMinutes(15).ToUnixTimeSeconds();
+            string sig = ArtifactUrlSignature.Sign(callerHeaderSecret, pkg.PackageIdentifier, build.Id, entry.TargetKey, expires);
+            url = $"{url}?sig={sig}&exp={expires}";
+        }
 
         return new InstallerDto
         {

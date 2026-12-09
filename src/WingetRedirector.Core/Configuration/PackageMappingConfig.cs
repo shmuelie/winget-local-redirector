@@ -29,7 +29,7 @@ public sealed class PackageMappingConfig
 
     public string? Moniker { get; set; }
 
-    public string PackageLocale { get; set; } = "en-US";
+    public string? PackageLocale { get; set; }
 
     public List<string>? Tags { get; set; }
 

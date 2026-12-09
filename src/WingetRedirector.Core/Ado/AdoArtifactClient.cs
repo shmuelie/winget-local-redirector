@@ -13,7 +13,8 @@ namespace WingetRedirector.Core.Ado;
 internal sealed class AdoArtifactClient(
     IAdoTokenProvider tokenProvider,
     ILogger<AdoArtifactClient> logger,
-    HttpMessageHandler? downloadHandler = null) : IAdoArtifactClient, IDisposable
+    HttpMessageHandler? downloadHandler = null,
+    Func<AdoOrgContext, string, int, string, CancellationToken, Task<bool>>? verifyArtifactAccessAsync = null) : IAdoArtifactClient, IDisposable
 {
     private readonly HttpClient _downloadClient = downloadHandler is null ? new HttpClient() : new HttpClient(downloadHandler, disposeHandler: false);
     private readonly ConcurrentDictionary<string, CachedContainerArchive> _containerCache = new(StringComparer.Ordinal);
@@ -194,7 +195,6 @@ internal sealed class AdoArtifactClient(
         AdoArtifactDescriptor artifact,
         CancellationToken cancellationToken)
     {
-        // Revalidate current user token before serving a cached Container archive so revoked sessions cannot reuse it.
         string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
         string tokenKey = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))[..12];
         string key = $"container|{org.OrganizationUrl}|{org.TenantId}|{tokenKey}|{project}|{buildId}|{artifact.Name}";
@@ -202,10 +202,13 @@ internal sealed class AdoArtifactClient(
         DateTimeOffset now = DateTimeOffset.UtcNow;
         if (_containerCache.TryGetValue(key, out CachedContainerArchive? cached)
             && cached.ExpiresAt > now
-            && File.Exists(cached.ZipPath)
-            && cached.TryAcquireLease(out ContainerArchiveLease? fastLease))
+            && File.Exists(cached.ZipPath))
         {
-            return fastLease;
+            await VerifyArtifactAccessAsync(org, project, buildId, artifact.Name, cancellationToken).ConfigureAwait(false);
+            if (cached.TryAcquireLease(out ContainerArchiveLease? fastLease))
+            {
+                return fastLease;
+            }
         }
 
         SemaphoreSlim gate = _containerLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -215,10 +218,13 @@ internal sealed class AdoArtifactClient(
             now = DateTimeOffset.UtcNow;
             if (_containerCache.TryGetValue(key, out cached)
                 && cached.ExpiresAt > now
-                && File.Exists(cached.ZipPath)
-                && cached.TryAcquireLease(out ContainerArchiveLease? existingLease))
+                && File.Exists(cached.ZipPath))
             {
-                return existingLease;
+                await VerifyArtifactAccessAsync(org, project, buildId, artifact.Name, cancellationToken).ConfigureAwait(false);
+                if (cached.TryAcquireLease(out ContainerArchiveLease? existingLease))
+                {
+                    return existingLease;
+                }
             }
 
             PruneExpiredContainers(now);
@@ -237,13 +243,30 @@ internal sealed class AdoArtifactClient(
         }
     }
 
+    private async Task VerifyArtifactAccessAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        string artifactName,
+        CancellationToken cancellationToken)
+    {
+        bool allowed = verifyArtifactAccessAsync is not null
+            ? await verifyArtifactAccessAsync(org, project, buildId, artifactName, cancellationToken).ConfigureAwait(false)
+            : await GetArtifactAsync(org, project, buildId, artifactName, cancellationToken).ConfigureAwait(false) is not null;
+
+        if (!allowed)
+        {
+            throw new FileNotFoundException($"Artifact '{artifactName}' of build {buildId} is no longer accessible.");
+        }
+    }
+
     private void PruneExpiredContainers(DateTimeOffset now)
     {
         foreach (KeyValuePair<string, CachedContainerArchive> kvp in _containerCache)
         {
-            if (kvp.Value.ExpiresAt <= now && _containerCache.TryRemove(kvp.Key, out CachedContainerArchive? removed))
+            if (kvp.Value.ExpiresAt <= now && _containerCache.TryRemove(kvp))
             {
-                removed.MarkEvicted();
+                kvp.Value.MarkEvicted();
             }
         }
     }
@@ -275,26 +298,38 @@ internal sealed class AdoArtifactClient(
 
     private async Task<string> DownloadArchiveToTempAsync(AdoOrgContext org, string downloadUrl, CancellationToken cancellationToken)
     {
-        string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
-        using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        using HttpResponseMessage response = await _downloadClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        string zipPath = Path.Combine(Path.GetTempPath(), $"winget-redirector-{Guid.NewGuid():N}.zip");
-        try
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using FileStream file = new(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-            return zipPath;
+            string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            using HttpResponseMessage response = await _downloadClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (attempt == 0 && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Found)
+            {
+                logger.LogWarning("Container archive download returned {StatusCode} for {Org}; refreshing WAM token.", response.StatusCode, org.OrganizationUrl);
+                tokenProvider.Invalidate(org.TenantId);
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+
+            string zipPath = Path.Combine(Path.GetTempPath(), $"winget-redirector-{Guid.NewGuid():N}.zip");
+            try
+            {
+                await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using FileStream file = new(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+                return zipPath;
+            }
+            catch
+            {
+                TryDelete(zipPath);
+                throw;
+            }
         }
-        catch
-        {
-            TryDelete(zipPath);
-            throw;
-        }
+
+        throw new InvalidOperationException($"Unreachable retry termination downloading container archive from {org.OrganizationUrl}.");
     }
 
     public void Dispose()
