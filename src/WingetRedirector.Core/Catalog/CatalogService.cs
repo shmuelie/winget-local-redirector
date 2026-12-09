@@ -43,7 +43,7 @@ internal sealed class CatalogService(
     CompositeInstallerInspector inspector) : ICatalogService
 {
     private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0"];
-    private static readonly IReadOnlyList<string> UnsupportedQueryParams = ["Market"];
+    private static readonly IReadOnlyList<string> UnsupportedQueryParams = ["Channel", "Market"];
 
     public InformationResponseData GetInformation()
     {
@@ -118,7 +118,7 @@ internal sealed class CatalogService(
                 versionDtos.Add(new ManifestSearchVersionDto
                 {
                     PackageVersion = version,
-                    Channel = string.IsNullOrWhiteSpace(pkg.Channel) ? null : pkg.Channel,
+                    Channel = null,
                     PackageFamilyNames = pfns.Count > 0 ? pfns : null,
                     ProductCodes = productCodes.Count > 0 ? productCodes : null,
                     UpgradeCodes = upgradeCodes.Count > 0 ? upgradeCodes : null,
@@ -184,6 +184,15 @@ internal sealed class CatalogService(
 
         foreach (AdoBuildInfo build in builds)
         {
+            if (!string.IsNullOrWhiteSpace(version) && pkg.VersionSource != VersionSourceMode.PackageMetadata)
+            {
+                string candidateVersion = ResolveVersionString(pkg, build, localYaml, []);
+                if (!string.Equals(candidateVersion, version, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
             ParsedWinGetYamlManifest? effectiveYaml = localYaml ?? await TryLoadArtifactYamlAsync(org, pkg, build, cancellationToken).ConfigureAwait(false);
             List<ResolvedInstallerEntry> resolvedInstallers = await ResolveAndInspectInstallersAsync(org, pkg, build, effectiveYaml, cancellationToken).ConfigureAwait(false);
 
@@ -208,7 +217,7 @@ internal sealed class CatalogService(
             versions.Add(new PackageVersionDto
             {
                 PackageVersion = resolvedVersion,
-                Channel = string.IsNullOrWhiteSpace(pkg.Channel) ? null : pkg.Channel,
+                Channel = null,
                 DefaultLocale = new DefaultLocaleDto
                 {
                     PackageLocale = pkg.PackageLocale,

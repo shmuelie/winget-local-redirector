@@ -117,6 +117,17 @@ public static class Program
     private static X509Certificate2? FindAspNetDevCertificate()
     {
         const string aspNetDevCertOid = "1.3.6.1.4.1.311.84.1.1";
+        HashSet<string> trustedThumbprints = new(StringComparer.OrdinalIgnoreCase);
+        foreach (StoreLocation location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
+        {
+            using var rootStore = new X509Store(StoreName.Root, location);
+            rootStore.Open(OpenFlags.ReadOnly);
+            foreach (X509Certificate2 cert in rootStore.Certificates)
+            {
+                trustedThumbprints.Add(cert.Thumbprint);
+            }
+        }
+
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadOnly);
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -127,7 +138,8 @@ public static class Program
                 && c.NotBefore <= now
                 && c.NotAfter >= now
                 && c.Extensions.OfType<X509Extension>().Any(e => e.Oid?.Value == aspNetDevCertOid))
-            .OrderByDescending(c => c.NotAfter)
+            .OrderByDescending(c => trustedThumbprints.Contains(c.Thumbprint))
+            .ThenByDescending(c => c.NotAfter)
             .FirstOrDefault();
     }
 }

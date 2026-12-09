@@ -130,7 +130,7 @@ internal sealed class AdoArtifactClient(
                     project,
                     buildId,
                     artifact.Name,
-                    artifact.FileId!,
+                    file.BlobId ?? artifact.FileId!,
                     file.Path,
                     ct).ConfigureAwait(false);
 

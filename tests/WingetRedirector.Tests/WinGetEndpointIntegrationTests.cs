@@ -29,6 +29,10 @@ public sealed class WinGetEndpointIntegrationTests
             ("drop_inno", "/setup/MyAppSetup-x64.exe", exeBytes),
             ("drop_portable", "/portable/tool.exe", exeBytes),
             ("drop_portable", "/portable/readme.txt", Encoding.UTF8.GetBytes("docs")));
+        fakeAdo.AddBuild(102, "2026.12.9.2",
+            ("drop_inno", "/setup/MyAppSetup-x64.exe", Encoding.UTF8.GetBytes("newer-unrequested-build")),
+            ("drop_portable", "/portable/tool.exe", exeBytes),
+            ("drop_portable", "/portable/readme.txt", Encoding.UTF8.GetBytes("docs")));
 
         string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-test-cache-{Guid.NewGuid():N}.json");
         try
@@ -128,9 +132,10 @@ public sealed class WinGetEndpointIntegrationTests
             Assert.Equal("Contoso.InnoApp", searchResult.Data[0].PackageIdentifier);
             Assert.Equal("2026.12.9.1", searchResult.Data[0].Versions[0].PackageVersion);
 
-            // 3. /packageManifests/{id} for Inno EXE
+            // 3. /packageManifests/{id}?Version=... only inspects the requested build (not 102)
             ManifestSingleResponseDto? innoManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.InnoApp?Version=2026.12.9.1", ct);
             Assert.NotNull(innoManifest?.Data);
+            Assert.Equal(1, fakeAdo.OpenStreamCount);
             InstallerDto innoInstaller = Assert.Single(innoManifest!.Data!.Versions[0].Installers);
             Assert.Equal(expectedExeSha, innoInstaller.InstallerSha256);
             Assert.Equal("inno", innoInstaller.InstallerType);
