@@ -72,13 +72,16 @@ internal sealed class CatalogService(
                 break;
             }
 
+            AdoOrgContext org = ResolveOrg(opts, pkg);
             ParsedWinGetYamlManifest? localYaml = LoadLocalYamlIfConfigured(pkg);
-            if (!MatchesSearchCriteria(pkg, localYaml, request))
+            IReadOnlyList<InspectedArtifactMetadata> cachedInspected = metadataCache
+                .GetInspectedForPipeline(org.OrganizationUrl, pkg.Project, pkg.DefinitionId);
+
+            if (!MatchesSearchCriteria(pkg, localYaml, cachedInspected, request))
             {
                 continue;
             }
 
-            AdoOrgContext org = ResolveOrg(opts, pkg);
             int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
             string buildsKey = $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
 
@@ -123,11 +126,14 @@ internal sealed class CatalogService(
                 });
             }
 
+            string? firstCachedName = cachedInspected.Select(m => m.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            string? firstCachedPublisher = cachedInspected.Select(m => m.Publisher).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+
             matches.Add(new ManifestSearchResponseItemDto
             {
                 PackageIdentifier = pkg.PackageIdentifier,
-                PackageName = pkg.PackageName ?? localYaml?.PackageName ?? pkg.PackageIdentifier,
-                Publisher = pkg.Publisher ?? localYaml?.Publisher ?? "Unknown",
+                PackageName = pkg.PackageName ?? localYaml?.PackageName ?? firstCachedName ?? pkg.PackageIdentifier,
+                Publisher = pkg.Publisher ?? localYaml?.Publisher ?? firstCachedPublisher ?? "Unknown",
                 Versions = versionDtos,
             });
         }
@@ -670,6 +676,7 @@ internal sealed class CatalogService(
     private static bool MatchesSearchCriteria(
         PackageMappingConfig pkg,
         ParsedWinGetYamlManifest? yaml,
+        IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         ManifestSearchRequestDto request)
     {
         if (request.FetchAllManifests == true && request.Query is null && request.Filters is not { Count: > 0 })
@@ -681,7 +688,7 @@ internal sealed class CatalogService(
         {
             foreach (SearchRequestPackageMatchFilterDto filter in request.Filters)
             {
-                if (!MatchesFilter(pkg, yaml, filter))
+                if (!MatchesFilter(pkg, yaml, cachedInspected, filter))
                 {
                     return false;
                 }
@@ -690,17 +697,17 @@ internal sealed class CatalogService(
 
         if (request.Query is { KeyWord: { Length: > 0 } keyword })
         {
-            bool matchesQuery = MatchesAnyField(pkg, yaml, keyword, request.Query.MatchType);
+            bool matchesQuery = MatchesAnyField(pkg, yaml, cachedInspected, keyword, request.Query.MatchType);
             if (!matchesQuery && request.Inclusions is { Count: > 0 })
             {
-                matchesQuery = request.Inclusions.Any(inc => MatchesFilter(pkg, yaml, inc));
+                matchesQuery = request.Inclusions.Any(inc => MatchesFilter(pkg, yaml, cachedInspected, inc));
             }
             return matchesQuery;
         }
 
         if (request.Inclusions is { Count: > 0 })
         {
-            return request.Inclusions.Any(inc => MatchesFilter(pkg, yaml, inc));
+            return request.Inclusions.Any(inc => MatchesFilter(pkg, yaml, cachedInspected, inc));
         }
 
         return true;
@@ -709,6 +716,7 @@ internal sealed class CatalogService(
     private static bool MatchesFilter(
         PackageMappingConfig pkg,
         ParsedWinGetYamlManifest? yaml,
+        IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         SearchRequestPackageMatchFilterDto filter)
     {
         string? keyword = filter.RequestMatch?.KeyWord;
@@ -723,16 +731,46 @@ internal sealed class CatalogService(
         IEnumerable<string?> values = field.ToLowerInvariant() switch
         {
             "packageidentifier" => [pkg.PackageIdentifier],
-            "packagename" => [pkg.PackageName ?? yaml?.PackageName ?? pkg.PackageIdentifier],
+            "packagename" => [
+                pkg.PackageName,
+                yaml?.PackageName,
+                .. cachedInspected.Select(m => m.PackageName),
+                pkg.PackageIdentifier,
+            ],
             "moniker" => [pkg.Moniker ?? yaml?.Moniker],
-            "tag" => pkg.Tags ?? yaml?.Tags ?? Enumerable.Empty<string?>(),
-            "command" => pkg.Installers.SelectMany(i => i.Commands ?? []),
-            "packagefamilyname" => pkg.Installers.Select(i => i.PackageFamilyName),
-            "productcode" => pkg.Installers.Select(i => i.ProductCode),
-            "upgradecode" => pkg.Installers.Select(i => i.UpgradeCode),
-            "hasinstallertype" => pkg.Installers.Select(i => i.InstallerType),
-            "normalizedpackagenameandpublisher" => [pkg.PackageName ?? yaml?.PackageName, pkg.Publisher ?? yaml?.Publisher],
-            _ => [pkg.PackageIdentifier, pkg.PackageName ?? yaml?.PackageName, pkg.Publisher ?? yaml?.Publisher],
+            "tag" => (pkg.Tags ?? Enumerable.Empty<string?>()).Concat(yaml?.Tags ?? Enumerable.Empty<string?>()),
+            "command" => pkg.Installers.SelectMany(i => i.Commands ?? [])
+                .Concat(yaml?.Installers.SelectMany(i => i.Commands ?? []) ?? [])
+                .Concat(pkg.Installers.SelectMany(i => i.NestedInstallerFiles ?? []).Select(f => f.PortableCommandAlias))
+                .Concat(cachedInspected.SelectMany(m => m.NestedInstallerFiles ?? []).Select(f => f.PortableCommandAlias)),
+            "packagefamilyname" => pkg.Installers.Select(i => i.PackageFamilyName)
+                .Concat(yaml?.Installers.Select(i => i.PackageFamilyName) ?? [])
+                .Concat(cachedInspected.Select(m => m.PackageFamilyName)),
+            "productcode" => pkg.Installers.Select(i => i.ProductCode)
+                .Concat(yaml?.Installers.Select(i => i.ProductCode) ?? [])
+                .Concat(cachedInspected.Select(m => m.ProductCode))
+                .Concat(pkg.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.ProductCode))
+                .Concat(cachedInspected.SelectMany(m => m.AppsAndFeaturesEntries ?? []).Select(e => e.ProductCode)),
+            "upgradecode" => pkg.Installers.Select(i => i.UpgradeCode)
+                .Concat(pkg.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.UpgradeCode))
+                .Concat(yaml?.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.UpgradeCode) ?? [])
+                .Concat(cachedInspected.Select(m => m.UpgradeCode))
+                .Concat(cachedInspected.SelectMany(m => m.AppsAndFeaturesEntries ?? []).Select(e => e.UpgradeCode)),
+            "hasinstallertype" => pkg.Installers.Select(i => i.InstallerType)
+                .Concat(pkg.Installers.Select(i => i.NestedInstallerType))
+                .Concat(yaml?.Installers.Select(i => i.InstallerType) ?? [])
+                .Concat(yaml?.Installers.Select(i => i.NestedInstallerType) ?? [])
+                .Concat(cachedInspected.Select(m => m.InstallerType))
+                .Concat(cachedInspected.Select(m => m.NestedInstallerType)),
+            "normalizedpackagenameandpublisher" => [
+                pkg.PackageName ?? yaml?.PackageName ?? cachedInspected.Select(m => m.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
+                pkg.Publisher ?? yaml?.Publisher ?? cachedInspected.Select(m => m.Publisher).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
+            ],
+            _ => [
+                pkg.PackageIdentifier,
+                pkg.PackageName ?? yaml?.PackageName ?? cachedInspected.Select(m => m.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
+                pkg.Publisher ?? yaml?.Publisher ?? cachedInspected.Select(m => m.Publisher).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
+            ],
         };
 
         return values.Any(v => v is not null && MatchesText(v, keyword, matchType));
@@ -741,6 +779,7 @@ internal sealed class CatalogService(
     private static bool MatchesAnyField(
         PackageMappingConfig pkg,
         ParsedWinGetYamlManifest? yaml,
+        IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         string keyword,
         string? matchType)
     {
@@ -754,8 +793,11 @@ internal sealed class CatalogService(
         ];
 
         candidates = candidates
+            .Concat(cachedInspected.Select(m => m.PackageName))
+            .Concat(cachedInspected.Select(m => m.Publisher))
             .Concat(pkg.Tags ?? yaml?.Tags ?? Enumerable.Empty<string?>())
-            .Concat(pkg.Installers.SelectMany(i => i.Commands ?? []));
+            .Concat(pkg.Installers.SelectMany(i => i.Commands ?? []))
+            .Concat(yaml?.Installers.SelectMany(i => i.Commands ?? []) ?? []);
 
         return candidates.Any(c => c is not null && MatchesText(c, keyword, matchType));
     }

@@ -43,6 +43,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add("Copy 'winget source add' Command", null, (_, _) => CopyWinGetSourceAddCommand());
         menu.Items.Add("Sign In / Refresh ADO Credentials", null, async (_, _) => await SignInAsync().ConfigureAwait(false));
         menu.Items.Add("Open User Config", null, (_, _) => OpenUserConfig());
+        menu.Items.Add("Refresh Build List", null, (_, _) => RefreshBuildList());
         menu.Items.Add("Clear Metadata Cache", null, (_, _) => ClearMetadataCache());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitApplication());
@@ -115,6 +116,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         Process.Start(new ProcessStartInfo(_userConfigPath) { UseShellExecute = true });
+    }
+
+    private void RefreshBuildList()
+    {
+        _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
+        _notifyIcon.ShowBalloonTip(2000, "WinGet Local Redirector", "Build and artifact discovery cache refreshed.", ToolTipIcon.Info);
     }
 
     private void ClearMetadataCache()

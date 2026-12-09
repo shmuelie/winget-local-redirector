@@ -17,6 +17,8 @@ public interface IMetadataCache
 
     bool TryGetInspectedMetadata(string key, out InspectedArtifactMetadata? metadata);
 
+    IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPipeline(string organizationUrl, string project, int definitionId);
+
     Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
         Func<CancellationToken, Task<InspectedArtifactMetadata>> factory,
@@ -33,6 +35,8 @@ public interface IMetadataCache
         CancellationToken cancellationToken = default);
 
     int InspectedEntryCount { get; }
+
+    void InvalidateDiscoveryCache();
 
     void Clear();
 }
@@ -66,6 +70,15 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
 
     public bool TryGetInspectedMetadata(string key, out InspectedArtifactMetadata? metadata)
         => _inspected.TryGetValue(key, out metadata);
+
+    public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPipeline(string organizationUrl, string project, int definitionId)
+    {
+        string prefix = $"inspect|{organizationUrl}|{project}|{definitionId}|";
+        return _inspected
+            .Where(kvp => kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(kvp => kvp.Value)
+            .ToList();
+    }
 
     public async Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
@@ -138,12 +151,17 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         CancellationToken cancellationToken = default)
         => GetOrFetchTimedAsync(_artifactFiles, key, factory, cancellationToken);
 
-    public void Clear()
+    public void InvalidateDiscoveryCache()
     {
-        _inspected.Clear();
         _builds.Clear();
         _artifactFiles.Clear();
         _ephemeral.Clear();
+    }
+
+    public void Clear()
+    {
+        _inspected.Clear();
+        InvalidateDiscoveryCache();
 
         lock (_persistenceLock)
         {

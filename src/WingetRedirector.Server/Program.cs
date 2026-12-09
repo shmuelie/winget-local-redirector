@@ -33,6 +33,17 @@ public static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\WingetLocalRedirector.Tray", out bool createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show(
+                "WinGet Local Redirector is already running in the system tray.",
+                "WinGet Local Redirector",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
         WebApplication trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
         TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
 

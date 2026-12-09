@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using WingetRedirector.Core.Ado;
+using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Models;
 using WingetRedirector.Server;
@@ -135,7 +136,14 @@ public sealed class WinGetEndpointIntegrationTests
             Assert.Equal("inno", innoInstaller.InstallerType);
             Assert.Equal("/VERYSILENT", innoInstaller.InstallerSwitches?.Silent);
 
-            // 4. /artifacts download matches InstallerSha256
+            // 4. HEAD /artifacts sets Content-Length without streaming from ADO; GET matches InstallerSha256
+            int opensBeforeHead = fakeAdo.OpenStreamCount;
+            using var headRequest = new HttpRequestMessage(HttpMethod.Head, innoInstaller.InstallerUrl);
+            HttpResponseMessage headResp = await client.SendAsync(headRequest, ct);
+            Assert.Equal(HttpStatusCode.OK, headResp.StatusCode);
+            Assert.Equal(exeBytes.Length, headResp.Content.Headers.ContentLength);
+            Assert.Equal(opensBeforeHead, fakeAdo.OpenStreamCount);
+
             byte[] downloadedExe = await client.GetByteArrayAsync(innoInstaller.InstallerUrl, ct);
             Assert.Equal(expectedExeSha, Convert.ToHexStringLower(SHA256.HashData(downloadedExe)));
 
@@ -241,6 +249,30 @@ public sealed class WinGetEndpointIntegrationTests
             ManifestSingleResponseDto? second = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.YamlApp", ct);
             Assert.NotNull(second?.Data);
             Assert.Equal(opensAfterFirst, fakeAdo.OpenStreamCount);
+
+            // InvalidateDiscoveryCache clears build list cache while retaining inspected SHA-256 entries.
+            IMetadataCache cache = app.Services.GetRequiredService<IMetadataCache>();
+            Assert.Equal(1, cache.InspectedEntryCount);
+            cache.InvalidateDiscoveryCache();
+            Assert.Equal(1, cache.InspectedEntryCount);
+
+            // Search by HasInstallerType from cached metadata matches without repeating YAML/config fields.
+            HttpResponseMessage typeSearchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
+            {
+                Filters =
+                [
+                    new SearchRequestPackageMatchFilterDto
+                    {
+                        PackageMatchField = "HasInstallerType",
+                        RequestMatch = new SearchRequestMatchDto { KeyWord = "exe", MatchType = "Exact" },
+                    },
+                ],
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, typeSearchResp.StatusCode);
+            ManifestSearchResultDto? typeSearch = await typeSearchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(typeSearch);
+            Assert.Single(typeSearch!.Data);
+            Assert.Equal("Contoso.YamlApp", typeSearch.Data[0].PackageIdentifier);
 
             await app.StopAsync(ct);
         }

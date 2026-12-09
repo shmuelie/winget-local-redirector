@@ -51,7 +51,10 @@ public static class WinGetEndpoints
             return Results.Ok(manifest);
         });
 
-        endpoints.MapGet("/artifacts/{packageIdentifier}/{buildId:int}/{installerKey}", async (
+        endpoints.MapMethods(
+            "/artifacts/{packageIdentifier}/{buildId:int}/{installerKey}",
+            [HttpMethods.Get, HttpMethods.Head],
+            async (
             string packageIdentifier,
             int buildId,
             string installerKey,
@@ -75,6 +78,11 @@ public static class WinGetEndpoints
             if (plan.ContentLength.HasValue)
             {
                 httpContext.Response.ContentLength = plan.ContentLength.Value;
+            }
+
+            if (HttpMethods.IsHead(httpContext.Request.Method))
+            {
+                return;
             }
 
             await plan.CopyToAsync(httpContext.Response.Body, cancellationToken).ConfigureAwait(false);
