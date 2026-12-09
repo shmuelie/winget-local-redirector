@@ -1,0 +1,124 @@
+using System.IO.Compression;
+using System.IO.Pipelines;
+using System.Security.Cryptography;
+
+namespace WingetRedirector.Core.Inspection;
+
+public sealed record DeterministicZipInput(
+    string RelativePath,
+    Func<CancellationToken, Task<Stream>> OpenStreamAsync);
+
+public static class DeterministicZipBuilder
+{
+    private static readonly DateTimeOffset FixedEntryTimestamp = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    public static async Task WriteDeterministicZipAsync(
+        Stream destination,
+        IEnumerable<DeterministicZipInput> inputs,
+        CancellationToken cancellationToken = default)
+    {
+        List<DeterministicZipInput> ordered = inputs
+            .Select(i => i with { RelativePath = i.RelativePath.Replace('\\', '/').TrimStart('/') })
+            .OrderBy(i => i.RelativePath, StringComparer.Ordinal)
+            .ToList();
+
+        // Pipe bridges ZipArchive's synchronous header/trailer writes into fully async writes on Response.Body,
+        // and its non-seekable writer stream ensures identical zip output across FileStream, MemoryStream, and HTTP.
+        var pipe = new Pipe();
+        Task copyTask = pipe.Reader.CopyToAsync(destination, cancellationToken);
+        try
+        {
+            await using (Stream writerStream = pipe.Writer.AsStream(leaveOpen: true))
+            await using (ZipArchive archive = await ZipArchive
+                .CreateAsync(writerStream, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken: cancellationToken)
+                .ConfigureAwait(false))
+            {
+                foreach (DeterministicZipInput input in ordered)
+                {
+                    ZipArchiveEntry entry = archive.CreateEntry(input.RelativePath, CompressionLevel.Optimal);
+                    entry.LastWriteTime = FixedEntryTimestamp;
+
+                    await using Stream entryStream = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
+                    await using Stream source = await input.OpenStreamAsync(cancellationToken).ConfigureAwait(false);
+                    await source.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            await pipe.Writer.CompleteAsync().ConfigureAwait(false);
+            await copyTask.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await pipe.Writer.CompleteAsync(ex).ConfigureAwait(false);
+            try { await copyTask.ConfigureAwait(false); } catch { }
+            throw;
+        }
+    }
+
+    public static async Task<(string Sha256Hex, long SizeBytes)> ComputeHashAndSizeAsync(
+        IEnumerable<DeterministicZipInput> inputs,
+        CancellationToken cancellationToken = default)
+    {
+        await using var hashStream = new HashingSinkStream();
+        await WriteDeterministicZipAsync(hashStream, inputs, cancellationToken).ConfigureAwait(false);
+        return (hashStream.CompleteSha256Hex(), hashStream.BytesWritten);
+    }
+
+    private sealed class HashingSinkStream : Stream
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        public long BytesWritten { get; private set; }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => BytesWritten;
+        public override long Position
+        {
+            get => BytesWritten;
+            set => throw new NotSupportedException();
+        }
+
+        public string CompleteSha256Hex() => Convert.ToHexStringLower(_hash.GetHashAndReset());
+
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            _hash.AppendData(buffer, offset, count);
+            BytesWritten += count;
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            _hash.AppendData(buffer);
+            BytesWritten += buffer.Length;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hash.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

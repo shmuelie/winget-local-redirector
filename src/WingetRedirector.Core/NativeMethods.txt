@@ -1,0 +1,12 @@
+GetAncestor
+GetConsoleWindow
+MsiOpenDatabaseW
+MsiDatabaseOpenViewW
+MsiViewExecute
+MsiViewFetch
+MsiRecordGetStringW
+MsiGetSummaryInformationW
+MsiSummaryInfoGetPropertyW
+MsiCloseHandle
+MSIDBOPEN_READONLY
+WIN32_ERROR

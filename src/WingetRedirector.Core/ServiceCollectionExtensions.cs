@@ -1,0 +1,22 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using WingetRedirector.Core.Ado;
+using WingetRedirector.Core.Cache;
+using WingetRedirector.Core.Catalog;
+using WingetRedirector.Core.Inspection;
+
+namespace WingetRedirector.Core;
+
+public static class ServiceCollectionExtensions
+{
+    public static IServiceCollection AddWingetRedirectorCore(this IServiceCollection services)
+    {
+        services.TryAddSingleton<IParentWindowProvider, ConsoleParentWindowProvider>();
+        services.AddSingleton<IAdoTokenProvider, BrokerAdoTokenProvider>();
+        services.AddSingleton<IAdoArtifactClient, AdoArtifactClient>();
+        services.AddSingleton<IMetadataCache, JsonFileMetadataCache>();
+        services.AddSingleton<CompositeInstallerInspector>();
+        services.AddSingleton<ICatalogService, CatalogService>();
+        return services;
+    }
+}

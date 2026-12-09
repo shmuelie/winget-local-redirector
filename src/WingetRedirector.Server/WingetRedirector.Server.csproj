@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>WingetRedirector.Server</RootNamespace>
+    <AssemblyName>WingetRedirector.Server</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WingetRedirector.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WingetRedirector.Core\WingetRedirector.Core.csproj" />
+  </ItemGroup>
+
+</Project>

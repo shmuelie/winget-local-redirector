@@ -1,0 +1,323 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using WingetRedirector.Core.Ado;
+using WingetRedirector.Core.Configuration;
+using WingetRedirector.Core.Models;
+using WingetRedirector.Server;
+using Xunit;
+
+namespace WingetRedirector.Tests;
+
+public sealed class WinGetEndpointIntegrationTests
+{
+    [Fact]
+    public async Task InformationSearchManifestAndDownload_EndToEndWorksWithPascalCaseJson()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);
+        string expectedExeSha = Convert.ToHexStringLower(SHA256.HashData(exeBytes));
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(101, "2026.12.9.1",
+            ("drop_inno", "/setup/MyAppSetup-x64.exe", exeBytes),
+            ("drop_portable", "/portable/tool.exe", exeBytes),
+            ("drop_portable", "/portable/readme.txt", Encoding.UTF8.GetBytes("docs")));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-test-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.Redirector";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.InnoApp",
+                            PackageName = "Contoso Inno App",
+                            Publisher = "Contoso",
+                            License = "MIT",
+                            ShortDescription = "Inno setup artifact",
+                            Project = "SampleProject",
+                            DefinitionId = 555,
+                            Channel = "Daily",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop_inno",
+                                    FilePattern = "**/MyAppSetup-*.exe",
+                                    InstallerType = "inno",
+                                    Architecture = "x64",
+                                    InstallerSwitches = new InstallerSwitchesDto { Silent = "/VERYSILENT" },
+                                    Commands = ["myapp"],
+                                },
+                            ],
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.PortableBundle",
+                            PackageName = "Contoso Portable",
+                            Publisher = "Contoso",
+                            License = "MIT",
+                            ShortDescription = "Loose folder portable zip",
+                            Project = "SampleProject",
+                            DefinitionId = 555,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop_portable",
+                                    FolderPath = "/portable",
+                                    InstallerType = "zip",
+                                    NestedInstallerType = "portable",
+                                    NestedInstallerFiles =
+                                    [
+                                        new NestedInstallerFileConfig
+                                        {
+                                            RelativeFilePath = "tool.exe",
+                                            PortableCommandAlias = "ctool",
+                                        },
+                                    ],
+                                    Architecture = "x64",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // 1. /information
+            string infoRaw = await client.GetStringAsync("/information", ct);
+            using (JsonDocument doc = JsonDocument.Parse(infoRaw))
+            {
+                JsonElement data = doc.RootElement.GetProperty("Data");
+                Assert.Equal("Test.Redirector", data.GetProperty("SourceIdentifier").GetString());
+                Assert.Equal("none", data.GetProperty("Authentication").GetProperty("AuthenticationType").GetString());
+            }
+
+            // 2. /manifestSearch
+            var searchReq = new ManifestSearchRequestDto
+            {
+                Query = new SearchRequestMatchDto { KeyWord = "inno", MatchType = "Substring" },
+            };
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", searchReq, ct);
+            Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(searchResult);
+            Assert.Single(searchResult!.Data);
+            Assert.Equal("Contoso.InnoApp", searchResult.Data[0].PackageIdentifier);
+            Assert.Equal("2026.12.9.1", searchResult.Data[0].Versions[0].PackageVersion);
+
+            // 3. /packageManifests/{id} for Inno EXE
+            ManifestSingleResponseDto? innoManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.InnoApp?Version=2026.12.9.1", ct);
+            Assert.NotNull(innoManifest?.Data);
+            InstallerDto innoInstaller = Assert.Single(innoManifest!.Data!.Versions[0].Installers);
+            Assert.Equal(expectedExeSha, innoInstaller.InstallerSha256);
+            Assert.Equal("inno", innoInstaller.InstallerType);
+            Assert.Equal("/VERYSILENT", innoInstaller.InstallerSwitches?.Silent);
+
+            // 4. /artifacts download matches InstallerSha256
+            byte[] downloadedExe = await client.GetByteArrayAsync(innoInstaller.InstallerUrl, ct);
+            Assert.Equal(expectedExeSha, Convert.ToHexStringLower(SHA256.HashData(downloadedExe)));
+
+            // 5. /packageManifests/{id} + /artifacts for loose-folder deterministic zip
+            ManifestSingleResponseDto? zipManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.PortableBundle", ct);
+            Assert.NotNull(zipManifest?.Data);
+            InstallerDto zipInstaller = Assert.Single(zipManifest!.Data!.Versions[0].Installers);
+            Assert.Equal("zip", zipInstaller.InstallerType);
+            Assert.Equal("portable", zipInstaller.NestedInstallerType);
+
+            byte[] downloadedZip = await client.GetByteArrayAsync(zipInstaller.InstallerUrl, ct);
+            Assert.Equal(zipInstaller.InstallerSha256, Convert.ToHexStringLower(SHA256.HashData(downloadedZip)));
+
+            // 6. Unknown package returns 404
+            HttpResponseMessage notFound = await client.GetAsync("/packageManifests/Does.Not.Exist", ct);
+            Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ArtifactYamlAndMetadataCache_ReusesComputedHashAcrossManifestRequests()
+    {
+        byte[] msiBytes = Encoding.ASCII.GetBytes("synthetic-binary-payload");
+        string expectedSha = Convert.ToHexStringLower(SHA256.HashData(msiBytes));
+        byte[] yamlBytes = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.YamlApp
+            PackageVersion: 4.5.6
+            PackageLocale: en-US
+            Publisher: Contoso YAML
+            PackageName: Contoso YAML App
+            License: MIT
+            ShortDescription: Loaded from artifact YAML
+            InstallerType: exe
+            Installers:
+              - Architecture: x64
+                InstallerSwitches:
+                  Silent: /S
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(202, "2026.12.9.2",
+            ("drop", "/pkg/app.exe", msiBytes),
+            ("drop", "/pkg/manifest.yaml", yamlBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-yaml-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.YamlCache";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.YamlApp",
+                            Project = "SampleProject",
+                            DefinitionId = 777,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ArtifactYamlPath = "**/manifest.yaml",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? first = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.YamlApp", ct);
+            Assert.NotNull(first?.Data);
+            Assert.Equal("4.5.6", first!.Data!.Versions[0].PackageVersion);
+            Assert.Equal("Contoso YAML App", first.Data.Versions[0].DefaultLocale.PackageName);
+            Assert.Equal(expectedSha, first.Data.Versions[0].Installers[0].InstallerSha256);
+            Assert.Equal("/S", first.Data.Versions[0].Installers[0].InstallerSwitches?.Silent);
+
+            int opensAfterFirst = fakeAdo.OpenStreamCount;
+
+            // Second manifest lookup must hit metadata cache without re-streaming the binary.
+            ManifestSingleResponseDto? second = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.YamlApp", ct);
+            Assert.NotNull(second?.Data);
+            Assert.Equal(opensAfterFirst, fakeAdo.OpenStreamCount);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    private sealed class FakeAdoArtifactClient : IAdoArtifactClient
+    {
+        private readonly List<(AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
+        public int OpenStreamCount { get; private set; }
+
+        public void AddBuild(int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
+        {
+            _builds.Add((new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
+        }
+
+        public Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
+            AdoOrgContext org,
+            string project,
+            int definitionId,
+            string? branchName,
+            int top,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<AdoBuildInfo>>(_builds.Select(b => b.Build).Take(top).ToList());
+
+        public Task<AdoArtifactDescriptor?> GetArtifactAsync(
+            AdoOrgContext org,
+            string project,
+            int buildId,
+            string artifactName,
+            CancellationToken cancellationToken = default)
+        {
+            var entry = _builds.FirstOrDefault(b => b.Build.Id == buildId);
+            if (entry.Build is null || !entry.Files.Any(f => string.Equals(f.ArtifactName, artifactName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Task.FromResult<AdoArtifactDescriptor?>(null);
+            }
+
+            return Task.FromResult<AdoArtifactDescriptor?>(new AdoArtifactDescriptor(artifactName, "PipelineArtifact", "fake-file-id", null));
+        }
+
+        public Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesAsync(
+            AdoOrgContext org,
+            string project,
+            int buildId,
+            AdoArtifactDescriptor artifact,
+            CancellationToken cancellationToken = default)
+        {
+            var entry = _builds.FirstOrDefault(b => b.Build.Id == buildId);
+            IReadOnlyList<AdoArtifactFileEntry> files = entry.Files
+                .Where(f => string.Equals(f.ArtifactName, artifact.Name, StringComparison.OrdinalIgnoreCase))
+                .Select(f => new AdoArtifactFileEntry(f.Path, "blob", f.Content.Length))
+                .ToList();
+            return Task.FromResult(files);
+        }
+
+        public Task<AdoFileStreamResult> OpenArtifactFileStreamAsync(
+            AdoOrgContext org,
+            string project,
+            int buildId,
+            AdoArtifactDescriptor artifact,
+            AdoArtifactFileEntry file,
+            CancellationToken cancellationToken = default)
+        {
+            OpenStreamCount++;
+            var entry = _builds.First(b => b.Build.Id == buildId);
+            var matched = entry.Files.First(f =>
+                string.Equals(f.ArtifactName, artifact.Name, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(f.Path, file.Path, StringComparison.OrdinalIgnoreCase));
+
+            return Task.FromResult(new AdoFileStreamResult(new MemoryStream(matched.Content), matched.Content.Length));
+        }
+    }
+}

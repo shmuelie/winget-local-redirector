@@ -1,0 +1,19 @@
+# Copilot Instructions
+
+## Overview
+`winget-local-redirector` is a localhost .NET 10 ASP.NET Core WinGet REST Source (`1.10.0`) hosted in a Windows system-tray application (with optional `--console` mode). It serves Azure Pipelines build artifacts (`msix`, `appx`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip`) using the user's local Entra ID credentials via MSAL WAM broker (`Microsoft.Identity.Client.Broker`).
+
+## Build & Test
+- Build solution: `dotnet build WingetLocalRedirector.slnx`
+- Run tests: `dotnet test WingetLocalRedirector.slnx` (uses `Microsoft.Testing.Platform` with `xunit.v3`)
+- `TreatWarningsAsErrors` is enabled in `Directory.Build.props`.
+
+## Architecture & Conventions
+- **`src/WingetRedirector.Core`**:
+  - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth) and `ExtendedBuildHttpClient` (ADO artifact location `1db06c96-014e-44e1-ac91-90b2d4b3e984` + SAS redirect handling + `Container` zip fallback).
+  - `Inspection/`: Pluggable `IInstallerMetadataInspector` implementations (`MsixMetadataInspector`, `MsiMetadataInspector` via CsWin32 `msi.dll`, `PeMetadataInspector`, `ZipMetadataInspector`) and `DeterministicZipBuilder` (uses `System.IO.Pipelines.Pipe` + fixed timestamps so inspected hashes match streamed HTTP zip downloads byte-for-byte).
+  - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata; binaries are never persisted long-term.
+  - `Catalog/`: `CatalogService` and `WinGetYamlManifestLoader` (`YamlDotNet`).
+- **`src/WingetRedirector.Server`**:
+  - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).
+  - `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WingetRedirector.Core/WingetRedirector.Core.csproj" />
+    <Project Path="src/WingetRedirector.Server/WingetRedirector.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WingetRedirector.Tests/WingetRedirector.Tests.csproj" />
+  </Folder>
+</Solution>

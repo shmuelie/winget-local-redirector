@@ -1,0 +1,25 @@
+namespace WingetRedirector.Core.Configuration;
+
+public sealed class RedirectorOptions
+{
+    public const string SectionName = "Redirector";
+
+    public string SourceIdentifier { get; set; } = "Local.AdoRedirector";
+
+    public int Port { get; set; } = 50443;
+
+    public string DefaultOrganization { get; set; } = "https://dev.azure.com/myorg/";
+
+    public string DefaultTenantId { get; set; } = "organizations";
+
+    public int BuildsPerPackage { get; set; } = 5;
+
+    public int MetadataCacheTtlSeconds { get; set; } = 300;
+
+    public string MetadataCachePath { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "winget-local-redirector",
+        "metadata-cache.json");
+
+    public List<PackageMappingConfig> Packages { get; set; } = [];
+}

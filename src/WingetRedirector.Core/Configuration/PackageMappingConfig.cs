@@ -1,0 +1,59 @@
+namespace WingetRedirector.Core.Configuration;
+
+public enum VersionSourceMode
+{
+    BuildNumber = 0,
+    BuildNumberRegex = 1,
+    PackageMetadata = 2,
+}
+
+public sealed class PackageMappingConfig
+{
+    public required string PackageIdentifier { get; set; }
+
+    public string? PackageName { get; set; }
+
+    public string? Publisher { get; set; }
+
+    public string? License { get; set; }
+
+    public string? ShortDescription { get; set; }
+
+    public string? Description { get; set; }
+
+    public string? PackageUrl { get; set; }
+
+    public string? PublisherUrl { get; set; }
+
+    public string? LicenseUrl { get; set; }
+
+    public string? Moniker { get; set; }
+
+    public string PackageLocale { get; set; } = "en-US";
+
+    public List<string>? Tags { get; set; }
+
+    public string? Organization { get; set; }
+
+    public string? TenantId { get; set; }
+
+    public required string Project { get; set; }
+
+    public int DefinitionId { get; set; }
+
+    public string? Branch { get; set; }
+
+    public string? Channel { get; set; }
+
+    public int? BuildsCount { get; set; }
+
+    public VersionSourceMode VersionSource { get; set; } = VersionSourceMode.BuildNumber;
+
+    public string? VersionRegex { get; set; }
+
+    public string? YamlManifestPath { get; set; }
+
+    public string? ArtifactYamlPath { get; set; }
+
+    public List<InstallerMappingConfig> Installers { get; set; } = [];
+}
