@@ -1,0 +1,205 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g., v0.1.0). Defaults to v<Version> from Directory.Build.props.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve and validate release version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content 'Directory.Build.props'
+          $propsVersion = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($propsVersion)) {
+            throw 'Directory.Build.props must define <Version>.'
+          }
+
+          $inputTag = '${{ inputs.tag }}'
+          $tag = if ('${{ github.event_name }}' -eq 'push') {
+            '${{ github.ref_name }}'
+          } elseif (-not [string]::IsNullOrWhiteSpace($inputTag)) {
+            $inputTag.Trim()
+          } else {
+            "v$propsVersion"
+          }
+
+          if (-not $tag.StartsWith('v')) {
+            throw "Release tag '$tag' must start with 'v' (for example, v$propsVersion)."
+          }
+
+          $tagVersion = $tag.Substring(1)
+          if ($tagVersion -ne $propsVersion) {
+            throw "Release tag version '$tagVersion' does not match Directory.Build.props <Version> '$propsVersion'."
+          }
+
+          $isPrerelease = $tagVersion.Contains('-')
+          "version=$tagVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - run: dotnet restore WingetLocalRedirector.slnx
+      - run: dotnet build WingetLocalRedirector.slnx --no-restore -c Release
+      - run: dotnet test WingetLocalRedirector.slnx --no-build -c Release
+
+  publish:
+    needs: validate
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish single-file self-contained server (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          $version = '${{ needs.validate.outputs.version }}'
+          $rid = '${{ matrix.rid }}'
+          $outDir = "artifacts/$rid"
+          dotnet publish src/WingetRedirector.Server/WingetRedirector.Server.csproj `
+            -c Release `
+            -r $rid `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o $outDir
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($rid -eq 'win-x64') {
+            $exe = Join-Path $outDir 'WingetRedirector.Server.exe'
+            $reported = $null
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Start-Sleep -Seconds 2
+              $reported = (& $exe --version | Out-String).Trim()
+              if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($reported)) { break }
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host "Smoke check --version output: $reported"
+            if (-not $reported.StartsWith($version)) {
+              throw "Published exe version '$reported' does not start with '$version'."
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+          $appZip = "release-assets/winget-local-redirector-v$version-$rid.zip"
+          $symZip = "release-assets/winget-local-redirector-v$version-symbols-$rid.zip"
+
+          $appFiles = Get-ChildItem -Path $outDir -File | Where-Object { $_.Extension -ne '.pdb' } | Select-Object -ExpandProperty FullName
+          Compress-Archive -Path $appFiles -DestinationPath $appZip -Force
+
+          $pdbFiles = Get-ChildItem -Path $outDir -Filter '*.pdb' -File | Select-Object -ExpandProperty FullName
+          if ($pdbFiles.Count -gt 0) {
+            Compress-Archive -Path $pdbFiles -DestinationPath $symZip -Force
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ matrix.rid }}
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [validate, publish]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-assets-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and release notes
+        id: prep
+        shell: pwsh
+        run: |
+          $version = '${{ needs.validate.outputs.version }}'
+          $files = Get-ChildItem -Path 'dist' -File | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Path 'dist/SHA256SUMS.txt' -Encoding ascii
+
+          $notesPath = 'release-notes.md'
+          $hasNotes = $false
+          if (Test-Path 'CHANGELOG.md') {
+            $content = Get-Content 'CHANGELOG.md' -Raw
+            $escaped = [regex]::Escape($version)
+            $pattern = "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|^\[[^\]]+\]:|\z)"
+            $m = [regex]::Match($content, $pattern)
+            if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
+              $m.Groups[1].Value.Trim() | Set-Content -Path $notesPath -Encoding utf8
+              $hasNotes = $true
+            }
+          }
+          "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ needs.validate.outputs.tag }}'
+          $prerelease = '${{ needs.validate.outputs.prerelease }}' -eq 'true'
+          $hasNotes = '${{ steps.prep.outputs.has_notes }}' -eq 'true'
+          $assets = Get-ChildItem -Path 'dist' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
+
+          $ghArgs = @('release', 'create', $tag) + $assets + @('--title', $tag, '--verify-tag')
+          if ($prerelease) {
+            $ghArgs += '--prerelease'
+          }
+          if ($hasNotes) {
+            $ghArgs += @('--notes-file', 'release-notes.md')
+          } else {
+            $ghArgs += '--generate-notes'
+          }
+
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

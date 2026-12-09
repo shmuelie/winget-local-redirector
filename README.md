@@ -13,15 +13,22 @@ A localhost .NET 10 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
    ```powershell
    dotnet dev-certs https --trust
    ```
-2. Build and run the server:
-   ```powershell
-   dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj
-   ```
-   Pass `--console` to run in the foreground console instead of the system tray.
+2. Install from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) (or run from source):
+   - Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, extract, and launch `WingetRedirector.Server.exe` (or run with `--console` / `--version`).
+   - Or run from source:
+     ```powershell
+     dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj
+     ```
+     Pass `--console` to run in the foreground console instead of the system tray.
 3. Register the source with WinGet:
    ```powershell
    winget source add -n "local-ado" -a "https://localhost:50443" -t "Microsoft.Rest"
    ```
+
+## Cutting a Release
+1. Update `CHANGELOG.md` (move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`).
+2. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
+3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes self-contained single-file `win-x64` / `win-arm64` archives, symbol ZIPs, `SHA256SUMS.txt`, and build provenance attestations.
 
 ## Configuration Example
 Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu):

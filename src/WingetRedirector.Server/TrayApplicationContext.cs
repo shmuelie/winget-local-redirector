@@ -41,7 +41,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         string serverUrl = ResolveDisplayServerUrl();
 
-        _statusItem = new ToolStripMenuItem($"Listening on {serverUrl}") { Enabled = false };
+        _statusItem = new ToolStripMenuItem($"v{Program.AppVersion} | Listening on {serverUrl}") { Enabled = false };
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
@@ -57,10 +57,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         menu.Opening += (_, _) => UpdateStatusLabel();
 
+        string trayTitle = $"WinGet Local Redirector ({serverUrl})";
+        if (trayTitle.Length > 63)
+        {
+            trayTitle = trayTitle[..63];
+        }
+
         _notifyIcon = new NotifyIcon
         {
             Icon = SystemIcons.Application,
-            Text = $"WinGet Local Redirector ({serverUrl})",
+            Text = trayTitle,
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -70,7 +76,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        _statusItem.Text = $"{ResolveDisplayServerUrl()} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
+        _statusItem.Text = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
     }
 
     private void CopyWinGetSourceAddCommand()

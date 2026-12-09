@@ -3,9 +3,17 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IsWebConfigTransformDisabled>true</IsWebConfigTransformDisabled>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <RootNamespace>WingetRedirector.Server</RootNamespace>
     <AssemblyName>WingetRedirector.Server</AssemblyName>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Update="appsettings.json" ExcludeFromSingleFile="true" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="WingetRedirector.Tests" />

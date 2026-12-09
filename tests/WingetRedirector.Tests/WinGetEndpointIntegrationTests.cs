@@ -21,6 +21,13 @@ namespace WingetRedirector.Tests;
 public sealed class WinGetEndpointIntegrationTests
 {
     [Fact]
+    public void ProgramVersionFlag_ReturnsZeroAndNonEmptyAppVersion()
+    {
+        Assert.False(string.IsNullOrWhiteSpace(Program.AppVersion));
+        Assert.Equal(0, Program.Main(["--version"]));
+    }
+
+    [Fact]
     public async Task InformationSearchManifestAndDownload_EndToEndWorksWithPascalCaseJson()
     {
         byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);

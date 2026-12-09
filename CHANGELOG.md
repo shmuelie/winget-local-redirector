@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-09
+
+### Added
+- Localhost .NET 10 ASP.NET Core WinGet REST Source (`1.10.0`) hosted in a Windows system-tray application (with `--console` / `--headless` and `--version` support).
+- Multi-org / multi-tenant Azure DevOps authentication using the user's local Windows Entra ID credentials via MSAL WAM broker (`Microsoft.Identity.Client.Broker`).
+- Support for any WinGet-installable artifact type (`msix`, `appx`, `msixbundle`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip`) including on-the-fly deterministic `.zip` synthesis for loose artifact folders.
+- Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
+- Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
+
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/shmuelie/winget-local-redirector/releases/tag/v0.1.0

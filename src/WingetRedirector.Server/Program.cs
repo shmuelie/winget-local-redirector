@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -22,9 +23,21 @@ public static class Program
         "logs",
         "redirector.log");
 
+    public static string AppVersion { get; } = typeof(Program).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+        .InformationalVersion
+        ?? typeof(Program).Assembly.GetName().Version?.ToString()
+        ?? "0.0.0";
+
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--version", StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine(AppVersion);
+            return 0;
+        }
+
         bool consoleMode = args.Contains("--console", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
 
