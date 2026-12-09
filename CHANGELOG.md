@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
+### Fixed
+- Gate GitHub Actions build provenance attestation on public repositories so private-repo releases complete cleanly.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
@@ -16,5 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/shmuelie/winget-local-redirector/releases/tag/v0.1.0

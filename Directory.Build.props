@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Authors>Shmueli Englard</Authors>
     <RepositoryUrl>https://github.com/shmuelie/winget-local-redirector</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
