@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
@@ -537,14 +539,403 @@ public sealed class WinGetEndpointIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task TrustManifestHashes_DoesNotInheritMismatchedYamlInstallerHash()
+    {
+        byte[] arm64Bytes = Encoding.UTF8.GetBytes("real-arm64-binary-bytes");
+        string realArm64Sha = Convert.ToHexStringLower(SHA256.HashData(arm64Bytes));
+        string wrongX64Sha = new('f', 64);
+
+        byte[] yaml = Encoding.UTF8.GetBytes($$"""
+            PackageIdentifier: Contoso.Mismatch
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Mismatch Test
+            License: MIT
+            ShortDescription: Tests strict YAML installer binding
+            Installers:
+              - Architecture: x64
+                InstallerType: exe
+                InstallerUrl: https://ci.example/tool-x64.exe
+                InstallerSha256: {{wrongX64Sha}}
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(501, "1.0.0",
+            ("drop", "/tool-arm64.exe", arm64Bytes),
+            ("drop", "/manifest.yaml", yaml));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-mismatch-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.Mismatch";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Mismatch",
+                            Project = "SampleProject",
+                            DefinitionId = 501,
+                            ArtifactYamlPath = "/manifest.yaml",
+                            TrustManifestHashes = true,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePath = "/tool-arm64.exe",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Mismatch", ct);
+            Assert.NotNull(manifest?.Data);
+            InstallerDto installer = Assert.Single(manifest!.Data!.Versions[0].Installers);
+            Assert.Equal(realArm64Sha, installer.InstallerSha256);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PackageMetadataVersion_ConsistentAcrossSearchAndManifestLookup()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);
+        byte[] yaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.VersionSync
+            PackageVersion: 2.0.0-beta
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Version Sync App
+            License: MIT
+            ShortDescription: Declared version takes precedence
+            Installers:
+              - Architecture: x64
+                InstallerType: exe
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(601, "2026.12.9.6",
+            ("drop", "/app.exe", exeBytes),
+            ("drop", "/manifest.yaml", yaml));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-ver-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.VersionSync";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.VersionSync",
+                            Project = "SampleProject",
+                            DefinitionId = 601,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ArtifactYamlPath = "/manifest.yaml",
+                            TrustManifestHashes = false,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePath = "/app.exe",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
+            {
+                FetchAllManifests = true,
+            }, ct);
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            string advertisedVersion = searchResult!.Data[0].Versions[0].PackageVersion;
+            Assert.Equal("2.0.0-beta", advertisedVersion);
+
+            ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>(
+                $"/packageManifests/Contoso.VersionSync?Version={Uri.EscapeDataString(advertisedVersion)}", ct);
+            Assert.NotNull(manifest?.Data);
+            Assert.Equal(advertisedVersion, manifest!.Data!.Versions[0].PackageVersion);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitPackageAndSecurityPolicies_IsolateBadDiscoveryEnforceAuthAndValidateUrls()
+    {
+        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("http://localhost:50443"));
+        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("https://0.0.0.0:50443"));
+        Program.ValidateLoopbackHttpsUrls("https://localhost:50443;https://127.0.0.1:50444");
+
+        byte[] payload = Encoding.UTF8.GetBytes("healthy-package-bytes");
+        string expectedSha = Convert.ToHexStringLower(SHA256.HashData(payload));
+
+        byte[] allowedYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.Allowed
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Allowed App
+            License: MIT
+            ShortDescription: Allowed package
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: allowed.exe
+            """);
+        byte[] deniedYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Evil.Shadow
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Evil
+            PackageName: Shadow App
+            License: MIT
+            ShortDescription: Blocked by allowlist
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: evil.exe
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(701, "1.0.0",
+            ("drop", "/healthy.exe", payload));
+        fakeAdo.AddBuild(702, "1.0.0",
+            ("manifests", "/a.yaml", allowedYaml),
+            ("manifests", "/b.yaml", deniedYaml),
+            ("drop", "/allowed.exe", payload),
+            ("drop", "/evil.exe", payload));
+
+        fakeAdo.FailingDefinitionId = 799;
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-sec-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.Security";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.CallerHeaderSecret = "super-secret-header";
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Healthy",
+                            PackageName = "Healthy",
+                            Publisher = "Contoso",
+                            License = "MIT",
+                            ShortDescription = "Healthy explicit pkg",
+                            Project = "SampleProject",
+                            DefinitionId = 701,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePath = "/healthy.exe",
+                                    InstallerType = "portable",
+                                    Architecture = "x64",
+                                },
+                            ],
+                        },
+                    ];
+                    opts.PipelineSources =
+                    [
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 799,
+                            ManifestArtifactName = "manifests",
+                        },
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 702,
+                            ManifestArtifactName = "manifests",
+                            InstallerArtifactName = "drop",
+                            AllowedPackageIdentifiers = ["Contoso.*"],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // /information remains open; protected routes require CallerHeaderSecret
+            HttpResponseMessage infoResp = await client.GetAsync("/information", ct);
+            Assert.Equal(HttpStatusCode.OK, infoResp.StatusCode);
+
+            HttpResponseMessage unauthSearch = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto { FetchAllManifests = true }, ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthSearch.StatusCode);
+
+            client.DefaultRequestHeaders.Add("Windows-Package-Manager", "super-secret-header");
+
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto { FetchAllManifests = true }, ct);
+            Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(searchResult);
+            Assert.Equal(2, searchResult!.Data.Count);
+            Assert.Contains(searchResult.Data, d => d.PackageIdentifier == "Contoso.Healthy");
+            Assert.Contains(searchResult.Data, d => d.PackageIdentifier == "Contoso.Allowed");
+            Assert.DoesNotContain(searchResult.Data, d => d.PackageIdentifier == "Evil.Shadow");
+
+            // Explicit package lookup succeeds even though pipeline 799 fails.
+            ManifestSingleResponseDto? healthy = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Healthy", ct);
+            Assert.NotNull(healthy?.Data);
+            Assert.Equal(expectedSha, healthy!.Data!.Versions[0].Installers[0].InstallerSha256);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AdoArtifactClient_ReusesContainerArchiveOnceAcrossListingAndReads()
+    {
+        byte[] zipBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry e1 = zip.CreateEntry("manifest/a.yaml");
+                await using (var s = e1.Open())
+                await using (var w = new StreamWriter(s))
+                {
+                    await w.WriteAsync("PackageIdentifier: Contoso.ZipReuse");
+                }
+
+                ZipArchiveEntry e2 = zip.CreateEntry("manifest/b.yaml");
+                await using (var s = e2.Open())
+                await using (var w = new StreamWriter(s))
+                {
+                    await w.WriteAsync("PackageVersion: 1.0.0");
+                }
+            }
+            zipBytes = ms.ToArray();
+        }
+
+        int requestCount = 0;
+        using var handler = new StubHttpMessageHandler(_ =>
+        {
+            requestCount++;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes),
+            };
+        });
+
+        using var client = new AdoArtifactClient(new StubTokenProvider(), NullLogger<AdoArtifactClient>.Instance, handler);
+        var org = new AdoOrgContext("https://dev.azure.com/example/", "organizations");
+        var artifact = new AdoArtifactDescriptor("drop", "Container", "#/123/drop", "https://dev.azure.com/example/_apis/resources/Containers/123?itemPath=drop&$format=zip");
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        IReadOnlyList<AdoArtifactFileEntry> files = await client.ListArtifactFilesAsync(org, "Proj", 1, artifact, ct);
+        Assert.Equal(2, files.Count);
+
+        await using (AdoFileStreamResult s1 = await client.OpenArtifactFileStreamAsync(org, "Proj", 1, artifact, files[0], ct))
+        using (var r1 = new StreamReader(s1.Stream))
+        {
+            Assert.Contains("Contoso.ZipReuse", await r1.ReadToEndAsync(ct));
+        }
+
+        await using (AdoFileStreamResult s2 = await client.OpenArtifactFileStreamAsync(org, "Proj", 1, artifact, files[1], ct))
+        using (var r2 = new StreamReader(s2.Stream))
+        {
+            Assert.Contains("1.0.0", await r2.ReadToEndAsync(ct));
+        }
+
+        Assert.Equal(1, requestCount);
+    }
+
+    private sealed class StubTokenProvider : IAdoTokenProvider
+    {
+        public Task<string> GetAccessTokenAsync(string tenantId, CancellationToken cancellationToken = default) => Task.FromResult("fake-token");
+        public Task<string> InteractiveSignInAsync(string tenantId, CancellationToken cancellationToken = default) => Task.FromResult("fake-token");
+        public void Invalidate(string tenantId) { }
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
     private sealed class FakeAdoArtifactClient : IAdoArtifactClient
     {
-        private readonly List<(AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
+        private readonly List<(int DefinitionId, AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
         public int OpenStreamCount { get; private set; }
+        public int? FailingDefinitionId { get; set; }
 
         public void AddBuild(int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
         {
-            _builds.Add((new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
+            _builds.Add((buildId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
         }
 
         public Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
@@ -554,7 +945,25 @@ public sealed class WinGetEndpointIntegrationTests
             string? branchName,
             int top,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<AdoBuildInfo>>(_builds.Select(b => b.Build).Take(top).ToList());
+        {
+            if (FailingDefinitionId == definitionId)
+            {
+                throw new InvalidOperationException($"Simulated pipeline failure for {definitionId}.");
+            }
+
+            List<AdoBuildInfo> matched = _builds
+                .Where(b => b.DefinitionId == definitionId)
+                .Select(b => b.Build)
+                .Take(top)
+                .ToList();
+
+            if (matched.Count == 0)
+            {
+                matched = _builds.Select(b => b.Build).Take(top).ToList();
+            }
+
+            return Task.FromResult<IReadOnlyList<AdoBuildInfo>>(matched);
+        }
 
         public Task<AdoArtifactDescriptor?> GetArtifactAsync(
             AdoOrgContext org,

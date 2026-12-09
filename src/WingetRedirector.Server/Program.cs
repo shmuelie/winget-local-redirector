@@ -14,6 +14,12 @@ public static class Program
         "winget-local-redirector",
         "appsettings.json");
 
+    public static string DefaultLogFilePath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "winget-local-redirector",
+        "logs",
+        "redirector.log");
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -44,12 +50,24 @@ public static class Program
             return;
         }
 
-        WebApplication trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
-        TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
+        try
+        {
+            WebApplication trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
+            TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
 
-        trayApp.StartAsync().GetAwaiter().GetResult();
-        using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath);
-        Application.Run(context);
+            trayApp.StartAsync().GetAwaiter().GetResult();
+            using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath, DefaultLogFilePath);
+            Application.Run(context);
+        }
+        catch (Exception ex)
+        {
+            TryWriteStartupError(ex);
+            MessageBox.Show(
+                $"WinGet Local Redirector failed to start:\n\n{ex.Message}\n\nSee log: {DefaultLogFilePath}",
+                "WinGet Local Redirector",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     public static WebApplication BuildWebApplication(
@@ -61,8 +79,12 @@ public static class Program
 
         builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
 
-        builder.Services.Configure<RedirectorOptions>(
-            builder.Configuration.GetSection(RedirectorOptions.SectionName));
+        builder.Logging.AddProvider(new SimpleFileLoggerProvider(DefaultLogFilePath));
+
+        builder.Services
+            .AddOptions<RedirectorOptions>()
+            .BindConfiguration(RedirectorOptions.SectionName)
+            .ValidateOnStart();
 
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
@@ -78,40 +100,105 @@ public static class Program
 
         configureBuilder?.Invoke(builder);
 
-        if (configureBuilder is null && !args.Any(a => a.StartsWith("--urls", StringComparison.OrdinalIgnoreCase)))
+        if (configureBuilder is null)
         {
-            int port = builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443;
-            X509Certificate2? devCert = FindAspNetDevCertificate();
-            builder.WebHost.ConfigureKestrel(kestrel =>
+            string? urlsArg = ExtractUrlsValue(args, builder.Configuration);
+            if (!string.IsNullOrWhiteSpace(urlsArg))
             {
-                kestrel.Listen(IPAddress.Loopback, port, listen =>
+                ValidateLoopbackHttpsUrls(urlsArg);
+            }
+            else
+            {
+                int port = builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443;
+                X509Certificate2? devCert = FindAspNetDevCertificate();
+                builder.WebHost.ConfigureKestrel(kestrel =>
                 {
-                    if (devCert is not null)
+                    kestrel.Listen(IPAddress.Loopback, port, listen =>
                     {
-                        listen.UseHttps(devCert);
-                    }
-                    else
+                        if (devCert is not null)
+                        {
+                            listen.UseHttps(devCert);
+                        }
+                        else
+                        {
+                            listen.UseHttps();
+                        }
+                    });
+                    kestrel.Listen(IPAddress.IPv6Loopback, port, listen =>
                     {
-                        listen.UseHttps();
-                    }
+                        if (devCert is not null)
+                        {
+                            listen.UseHttps(devCert);
+                        }
+                        else
+                        {
+                            listen.UseHttps();
+                        }
+                    });
                 });
-                kestrel.Listen(IPAddress.IPv6Loopback, port, listen =>
-                {
-                    if (devCert is not null)
-                    {
-                        listen.UseHttps(devCert);
-                    }
-                    else
-                    {
-                        listen.UseHttps();
-                    }
-                });
-            });
+            }
         }
 
         WebApplication app = builder.Build();
         app.MapWinGetSourceEndpoints();
         return app;
+    }
+
+    internal static void ValidateLoopbackHttpsUrls(string urlsValue)
+    {
+        foreach (string rawUrl in urlsValue.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri))
+            {
+                throw new InvalidOperationException($"Invalid server URL '{rawUrl}'. Only loopback HTTPS URLs are permitted.");
+            }
+
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Insecure server URL '{rawUrl}' is rejected. Only HTTPS loopback URLs are permitted.");
+            }
+
+            bool isLoopback = string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+                || (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip));
+
+            if (!isLoopback)
+            {
+                throw new InvalidOperationException($"Non-loopback server URL '{rawUrl}' is rejected. Binding is restricted to loopback addresses.");
+            }
+        }
+    }
+
+    private static string? ExtractUrlsValue(string[] args, IConfiguration configuration)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].StartsWith("--urls=", StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i][7..];
+            }
+            if (args[i].Equals("--urls", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                return args[i + 1];
+            }
+        }
+
+        return configuration[WebHostDefaults.ServerUrlsKey];
+    }
+
+    private static void TryWriteStartupError(Exception ex)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(DefaultLogFilePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.AppendAllText(DefaultLogFilePath, $"{DateTimeOffset.UtcNow:O} [Critical] Startup failed: {ex}{Environment.NewLine}");
+        }
+        catch (Exception logEx) when (logEx is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private static X509Certificate2? FindAspNetDevCertificate()

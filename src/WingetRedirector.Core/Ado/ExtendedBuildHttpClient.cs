@@ -93,22 +93,30 @@ internal sealed class ExtendedBuildHttpClient : BuildHttpClient
             response = await RedirectHttpClient.SendAsync(redirectedRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         }
 
-        response.EnsureSuccessStatusCode();
-        long? length = response.Content.Headers.ContentLength;
-        Stream rawStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-
-        if (response.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase))
+        try
         {
-            Stream decompressed = new GZipStream(rawStream, CompressionMode.Decompress);
-            return (new ResponseOwnedStream(decompressed, response), null);
-        }
+            response.EnsureSuccessStatusCode();
+            long? length = response.Content.Headers.ContentLength;
+            Stream rawStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 
-        if (length.HasValue)
+            if (response.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase))
+            {
+                Stream decompressed = new GZipStream(rawStream, CompressionMode.Decompress);
+                return (new ResponseOwnedStream(decompressed, response), null);
+            }
+
+            if (length.HasValue)
+            {
+                return (new LengthAwareStream(rawStream, length.Value, response), length);
+            }
+
+            return (new ResponseOwnedStream(rawStream, response), null);
+        }
+        catch
         {
-            return (new LengthAwareStream(rawStream, length.Value, response), length);
+            response.Dispose();
+            throw;
         }
-
-        return (new ResponseOwnedStream(rawStream, response), null);
     }
 
     private static bool IsRedirect(HttpStatusCode code)

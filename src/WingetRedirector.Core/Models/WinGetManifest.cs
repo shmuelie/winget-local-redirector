@@ -169,7 +169,7 @@ public sealed class InstallerDto
 
     [JsonPropertyName("InstallerSuccessCodes")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<int>? InstallerSuccessCodes { get; init; }
+    public IReadOnlyList<long>? InstallerSuccessCodes { get; init; }
 
     [JsonPropertyName("ExpectedReturnCodes")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -278,7 +278,7 @@ public sealed class InstallerSwitchesDto
 public sealed class ExpectedReturnCodeDto
 {
     [JsonPropertyName("InstallerReturnCode")]
-    public int InstallerReturnCode { get; set; }
+    public long InstallerReturnCode { get; set; }
 
     [JsonPropertyName("ReturnResponse")]
     public required string ReturnResponse { get; set; }

@@ -50,7 +50,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
 
     private readonly IOptionsMonitor<RedirectorOptions> _options;
     private readonly ILogger<JsonFileMetadataCache> _logger;
-    private readonly ConcurrentDictionary<string, InspectedArtifactMetadata> _inspected = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, InspectedEntry> _inspected = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoBuildInfo>>> _builds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoArtifactFileEntry>>> _artifactFiles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _ephemeral = new(StringComparer.Ordinal);
@@ -69,14 +69,24 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
     public int InspectedEntryCount => _inspected.Count;
 
     public bool TryGetInspectedMetadata(string key, out InspectedArtifactMetadata? metadata)
-        => _inspected.TryGetValue(key, out metadata);
+    {
+        if (_inspected.TryGetValue(key, out InspectedEntry? entry))
+        {
+            entry.Touch();
+            metadata = entry.Metadata;
+            return true;
+        }
+
+        metadata = null;
+        return false;
+    }
 
     public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPipeline(string organizationUrl, string project, int definitionId)
     {
         string prefix = $"inspect|{organizationUrl}|{project}|{definitionId}|";
         return _inspected
             .Where(kvp => kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            .Select(kvp => kvp.Value)
+            .Select(kvp => kvp.Value.Metadata)
             .ToList();
     }
 
@@ -85,9 +95,10 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         Func<CancellationToken, Task<InspectedArtifactMetadata>> factory,
         CancellationToken cancellationToken = default)
     {
-        if (_inspected.TryGetValue(key, out InspectedArtifactMetadata? existing))
+        if (_inspected.TryGetValue(key, out InspectedEntry? existing))
         {
-            return existing;
+            existing.Touch();
+            return existing.Metadata;
         }
 
         SemaphoreSlim gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -96,11 +107,13 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         {
             if (_inspected.TryGetValue(key, out existing))
             {
-                return existing;
+                existing.Touch();
+                return existing.Metadata;
             }
 
             InspectedArtifactMetadata created = await factory(cancellationToken).ConfigureAwait(false);
-            _inspected[key] = created;
+            _inspected[key] = new InspectedEntry(created);
+            PruneInspectedEntries();
             SaveToDisk();
             return created;
         }
@@ -156,6 +169,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         _builds.Clear();
         _artifactFiles.Clear();
         _ephemeral.Clear();
+        PruneIdleLocks();
     }
 
     public void Clear()
@@ -173,9 +187,43 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
                     File.Delete(path);
                 }
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _logger.LogWarning(ex, "Failed to delete metadata cache file at {Path}.", path);
+            }
+        }
+    }
+
+    private void PruneInspectedEntries()
+    {
+        int maxEntries = Math.Max(1, _options.CurrentValue.MaxInspectedCacheEntries);
+        int excess = _inspected.Count - maxEntries;
+        if (excess <= 0)
+        {
+            return;
+        }
+
+        foreach (string key in _inspected
+            .OrderBy(kvp => kvp.Value.LastAccessTicks)
+            .Take(excess)
+            .Select(kvp => kvp.Key)
+            .ToList())
+        {
+            _inspected.TryRemove(key, out _);
+        }
+    }
+
+    private void PruneIdleLocks()
+    {
+        foreach (KeyValuePair<string, SemaphoreSlim> kvp in _locks)
+        {
+            if (kvp.Value.CurrentCount == 1
+                && !_inspected.ContainsKey(kvp.Key)
+                && !_ephemeral.ContainsKey(kvp.Key)
+                && _locks.TryRemove(kvp.Key, out SemaphoreSlim? removed)
+                && removed.CurrentCount == 1)
+            {
+                removed.Dispose();
             }
         }
     }
@@ -237,10 +285,12 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
 
             foreach ((string key, InspectedArtifactMetadata value) in loaded)
             {
-                _inspected[key] = value;
+                _inspected[key] = new InspectedEntry(value);
             }
+
+            PruneInspectedEntries();
         }
-        catch (Exception ex) when (ex is IOException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             _logger.LogWarning(ex, "Ignoring corrupt or unreadable metadata cache at {Path}.", path);
         }
@@ -264,16 +314,30 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
                     Directory.CreateDirectory(dir);
                 }
 
-                Dictionary<string, InspectedArtifactMetadata> snapshot = new(_inspected, StringComparer.Ordinal);
+                Dictionary<string, InspectedArtifactMetadata> snapshot = _inspected.ToDictionary(
+                    kvp => kvp.Key,
+                    kvp => kvp.Value.Metadata,
+                    StringComparer.Ordinal);
                 string tempPath = path + ".tmp";
                 File.WriteAllText(tempPath, JsonSerializer.Serialize(snapshot, JsonOptions));
                 File.Move(tempPath, path, overwrite: true);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _logger.LogWarning(ex, "Failed to persist metadata cache to {Path}.", path);
             }
         }
+    }
+
+    private sealed class InspectedEntry(InspectedArtifactMetadata metadata)
+    {
+        private long _lastAccessTicks = DateTime.UtcNow.Ticks;
+
+        public InspectedArtifactMetadata Metadata { get; } = metadata;
+
+        public long LastAccessTicks => Volatile.Read(ref _lastAccessTicks);
+
+        public void Touch() => Volatile.Write(ref _lastAccessTicks, DateTime.UtcNow.Ticks);
     }
 
     private sealed record TimedCacheEntry<T>(T Value, DateTimeOffset ExpiresAt);

@@ -126,4 +126,99 @@ public sealed class WinGetYamlManifestLoaderTests
         Assert.Equal("JSON Package", jsonPkg.PackageName);
         Assert.Equal("drop/App_arm64.exe", jsonPkg.Installers[0].InstallerUrl);
     }
+
+    [Fact]
+    public void ParseManifestFilesGroupedByPackage_SkipsNonManifestJsonAndSeparatesMultipleVersions()
+    {
+        string runtimeConfig = """
+            {
+              "runtimeOptions": {
+                "tfm": "net10.0"
+              }
+            }
+            """;
+
+        string v1Yaml = """
+            PackageIdentifier: Contoso.Dual
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Dual App
+            License: MIT
+            ShortDescription: v1
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: exe
+                InstallerUrl: v1/app.exe
+            """;
+
+        string v2Yaml = """
+            PackageIdentifier: Contoso.Dual
+            PackageVersion: 2.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Dual App
+            License: MIT
+            ShortDescription: v2
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: exe
+                InstallerUrl: v2/app.exe
+            """;
+
+        string jsonUnsignedCodes = """
+            {
+              "PackageIdentifier": "Contoso.UnsignedCodes",
+              "Versions": [
+                {
+                  "PackageVersion": "1.0.0",
+                  "DefaultLocale": {
+                    "PackageLocale": "en-US",
+                    "Publisher": "Contoso",
+                    "PackageName": "Unsigned Codes",
+                    "License": "MIT",
+                    "ShortDescription": "Tests unsigned 32-bit return codes"
+                  },
+                  "Installers": [
+                    {
+                      "InstallerSha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                      "InstallerUrl": "app.exe",
+                      "Architecture": "x64",
+                      "InstallerType": "exe",
+                      "InstallerSuccessCodes": [4294967295, -2147483648],
+                      "ExpectedReturnCodes": [
+                        { "InstallerReturnCode": 4294967295, "ReturnResponse": "custom" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<ParsedWinGetYamlManifest> grouped = WinGetYamlManifestLoader.ParseManifestFilesGroupedByPackage(
+        [
+            ("app.runtimeconfig.json", runtimeConfig),
+            ("Contoso.Dual.v1.yaml", v1Yaml),
+            ("Contoso.Dual.v2.yaml", v2Yaml),
+            ("Contoso.UnsignedCodes.json", jsonUnsignedCodes),
+        ]);
+
+        Assert.Equal(3, grouped.Count);
+        ParsedWinGetYamlManifest v1 = Assert.Single(grouped, m => m.PackageIdentifier == "Contoso.Dual" && m.PackageVersion == "1.0.0");
+        Assert.Single(v1.Installers);
+        Assert.Equal("v1/app.exe", v1.Installers[0].InstallerUrl);
+
+        ParsedWinGetYamlManifest v2 = Assert.Single(grouped, m => m.PackageIdentifier == "Contoso.Dual" && m.PackageVersion == "2.0.0");
+        Assert.Single(v2.Installers);
+        Assert.Equal("v2/app.exe", v2.Installers[0].InstallerUrl);
+
+        ParsedWinGetYamlManifest codes = Assert.Single(grouped, m => m.PackageIdentifier == "Contoso.UnsignedCodes");
+        Assert.Equal([4294967295L, -2147483648L], codes.Installers[0].InstallerSuccessCodes!);
+        Assert.Equal(4294967295L, codes.Installers[0].ExpectedReturnCodes![0].InstallerReturnCode);
+    }
 }

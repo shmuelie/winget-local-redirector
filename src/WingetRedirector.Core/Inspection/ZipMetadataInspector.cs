@@ -1,11 +1,14 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
 using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Models;
 
 namespace WingetRedirector.Core.Inspection;
 
-internal sealed class ZipMetadataInspector(IEnumerable<IInstallerMetadataInspector> innerInspectors) : IInstallerMetadataInspector
+internal sealed class ZipMetadataInspector(
+    IEnumerable<IInstallerMetadataInspector> innerInspectors,
+    ILogger? logger = null) : IInstallerMetadataInspector
 {
     private static readonly string[] AutoDiscoverExtensions = [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe"];
 
@@ -23,7 +26,7 @@ internal sealed class ZipMetadataInspector(IEnumerable<IInstallerMetadataInspect
     {
         using ZipArchive archive = ZipFile.OpenRead(localFilePath);
 
-        List<NestedInstallerFileDto> nestedFiles = ResolveNestedFiles(archive, mapping);
+        List<NestedInstallerFileDto> nestedFiles = ResolveNestedFiles(archive, mapping, originalFileName, logger);
         string? nestedType = mapping?.NestedInstallerType;
         InspectedArtifactMetadata? nestedMetadata = null;
 
@@ -102,17 +105,36 @@ internal sealed class ZipMetadataInspector(IEnumerable<IInstallerMetadataInspect
         };
     }
 
-    private static List<NestedInstallerFileDto> ResolveNestedFiles(ZipArchive archive, InstallerMappingConfig? mapping)
+    private static List<NestedInstallerFileDto> ResolveNestedFiles(
+        ZipArchive archive,
+        InstallerMappingConfig? mapping,
+        string originalFileName,
+        ILogger? logger)
     {
         if (mapping?.NestedInstallerFiles is { Count: > 0 })
         {
-            return mapping.NestedInstallerFiles
-                .Select(f => new NestedInstallerFileDto
+            List<NestedInstallerFileDto> configured = [];
+            foreach (NestedInstallerFileConfig item in mapping.NestedInstallerFiles)
+            {
+                string normalized = NormalizeEntryPath(item.RelativeFilePath);
+                bool exists = archive.Entries.Any(e =>
+                    string.Equals(NormalizeEntryPath(e.FullName), normalized, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
                 {
-                    RelativeFilePath = NormalizeEntryPath(f.RelativeFilePath),
-                    PortableCommandAlias = f.PortableCommandAlias,
-                })
-                .ToList();
+                    logger?.LogWarning(
+                        "Configured NestedInstallerFile '{RelativePath}' was not found inside archive '{ArchiveName}'.",
+                        item.RelativeFilePath,
+                        originalFileName);
+                }
+
+                configured.Add(new NestedInstallerFileDto
+                {
+                    RelativeFilePath = normalized,
+                    PortableCommandAlias = item.PortableCommandAlias,
+                });
+            }
+
+            return configured;
         }
 
         foreach (string ext in AutoDiscoverExtensions)

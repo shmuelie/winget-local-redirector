@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Core.Inspection;
@@ -8,18 +10,23 @@ public sealed class CompositeInstallerInspector
     private readonly IReadOnlyList<IInstallerMetadataInspector> _inspectors;
 
     public CompositeInstallerInspector()
+        : this(NullLogger<CompositeInstallerInspector>.Instance)
+    {
+    }
+
+    public CompositeInstallerInspector(ILogger<CompositeInstallerInspector> logger)
     {
         List<IInstallerMetadataInspector> baseInspectors =
         [
             new MsixMetadataInspector(),
-            new MsiMetadataInspector(),
-            new PeMetadataInspector(),
+            new MsiMetadataInspector(logger),
+            new PeMetadataInspector(logger),
         ];
 
         _inspectors =
         [
             .. baseInspectors,
-            new ZipMetadataInspector(baseInspectors),
+            new ZipMetadataInspector(baseInspectors, logger),
         ];
     }
 

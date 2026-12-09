@@ -34,7 +34,7 @@ public sealed class InstallerMappingConfig
 
     public InstallerSwitchesDto? InstallerSwitches { get; set; }
 
-    public List<int>? InstallerSuccessCodes { get; set; }
+    public List<long>? InstallerSuccessCodes { get; set; }
 
     public List<ExpectedReturnCodeDto>? ExpectedReturnCodes { get; set; }
 

@@ -25,22 +25,24 @@ public static class DeterministicZipBuilder
         // Pipe bridges ZipArchive's synchronous header/trailer writes into fully async writes on Response.Body,
         // and its non-seekable writer stream ensures identical zip output across FileStream, MemoryStream, and HTTP.
         var pipe = new Pipe();
-        Task copyTask = pipe.Reader.CopyToAsync(destination, cancellationToken);
+        using var producerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task copyTask = CopyPipeToDestinationAsync(pipe.Reader, destination, producerCts, cancellationToken);
         try
         {
             await using (Stream writerStream = pipe.Writer.AsStream(leaveOpen: true))
             await using (ZipArchive archive = await ZipArchive
-                .CreateAsync(writerStream, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken: cancellationToken)
+                .CreateAsync(writerStream, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken: producerCts.Token)
                 .ConfigureAwait(false))
             {
                 foreach (DeterministicZipInput input in ordered)
                 {
+                    producerCts.Token.ThrowIfCancellationRequested();
                     ZipArchiveEntry entry = archive.CreateEntry(input.RelativePath, CompressionLevel.Optimal);
                     entry.LastWriteTime = FixedEntryTimestamp;
 
-                    await using Stream entryStream = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
-                    await using Stream source = await input.OpenStreamAsync(cancellationToken).ConfigureAwait(false);
-                    await source.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
+                    await using Stream entryStream = await entry.OpenAsync(producerCts.Token).ConfigureAwait(false);
+                    await using Stream source = await input.OpenStreamAsync(producerCts.Token).ConfigureAwait(false);
+                    await source.CopyToAsync(entryStream, producerCts.Token).ConfigureAwait(false);
                 }
             }
 
@@ -51,6 +53,25 @@ public static class DeterministicZipBuilder
         {
             await pipe.Writer.CompleteAsync(ex).ConfigureAwait(false);
             try { await copyTask.ConfigureAwait(false); } catch { }
+            throw;
+        }
+    }
+
+    private static async Task CopyPipeToDestinationAsync(
+        PipeReader reader,
+        Stream destination,
+        CancellationTokenSource producerCts,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await reader.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+            await reader.CompleteAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await reader.CompleteAsync(ex).ConfigureAwait(false);
+            await producerCts.CancelAsync().ConfigureAwait(false);
             throw;
         }
     }

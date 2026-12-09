@@ -12,15 +12,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Form _ownerForm;
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ILogger<TrayApplicationContext> _logger;
     private readonly string _userConfigPath;
+    private readonly string _logFilePath;
 
     public TrayApplicationContext(
         WebApplication app,
         TrayParentWindowProvider windowProvider,
-        string userConfigPath)
+        string userConfigPath,
+        string logFilePath)
     {
         _app = app;
         _userConfigPath = userConfigPath;
+        _logFilePath = logFilePath;
+        _logger = app.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
 
         _ownerForm = new Form
         {
@@ -43,6 +48,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add("Copy 'winget source add' Command", null, (_, _) => CopyWinGetSourceAddCommand());
         menu.Items.Add("Sign In / Refresh ADO Credentials", null, async (_, _) => await SignInAsync().ConfigureAwait(false));
         menu.Items.Add("Open User Config", null, (_, _) => OpenUserConfig());
+        menu.Items.Add("Open Logs", null, (_, _) => OpenLogs());
         menu.Items.Add("Refresh Build List", null, (_, _) => RefreshBuildList());
         menu.Items.Add("Clear Metadata Cache", null, (_, _) => ClearMetadataCache());
         menu.Items.Add(new ToolStripSeparator());
@@ -82,18 +88,38 @@ internal sealed class TrayApplicationContext : ApplicationContext
             IAdoTokenProvider tokenProvider = _app.Services.GetRequiredService<IAdoTokenProvider>();
             foreach (string tenant in opts.Packages
                 .Select(p => p.TenantId ?? opts.DefaultTenantId)
+                .Concat(opts.PipelineSources.Select(s => s.TenantId ?? opts.DefaultTenantId))
                 .Append(opts.DefaultTenantId)
                 .Distinct(StringComparer.OrdinalIgnoreCase))
             {
+                tokenProvider.Invalidate(tenant);
                 _ = await tokenProvider.InteractiveSignInAsync(tenant).ConfigureAwait(true);
             }
 
+            _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
             _notifyIcon.ShowBalloonTip(2500, "WinGet Local Redirector", "Azure DevOps sign-in succeeded.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "Azure DevOps interactive sign-in failed.");
             _notifyIcon.ShowBalloonTip(4000, "WinGet Local Redirector", $"Sign-in failed: {ex.Message}", ToolTipIcon.Error);
         }
+    }
+
+    private void OpenLogs()
+    {
+        string? dir = Path.GetDirectoryName(_logFilePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        if (!File.Exists(_logFilePath))
+        {
+            File.WriteAllText(_logFilePath, string.Empty);
+        }
+
+        Process.Start(new ProcessStartInfo(_logFilePath) { UseShellExecute = true });
     }
 
     private void OpenUserConfig()

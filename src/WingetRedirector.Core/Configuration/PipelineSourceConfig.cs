@@ -27,4 +27,6 @@ public sealed class PipelineSourceConfig
     public string? VersionRegex { get; set; }
 
     public bool TrustManifestHashes { get; set; } = true;
+
+    public List<string>? AllowedPackageIdentifiers { get; set; }
 }

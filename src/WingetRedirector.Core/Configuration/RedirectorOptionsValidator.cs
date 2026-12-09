@@ -1,0 +1,164 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Options;
+
+namespace WingetRedirector.Core.Configuration;
+
+internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOptions>
+{
+    public ValidateOptionsResult Validate(string? name, RedirectorOptions options)
+    {
+        List<string> failures = [];
+
+        if (string.IsNullOrWhiteSpace(options.SourceIdentifier) || options.SourceIdentifier.Length < 3)
+        {
+            failures.Add("Redirector:SourceIdentifier must be at least 3 characters.");
+        }
+
+        if (options.Port is < 1 or > 65535)
+        {
+            failures.Add($"Redirector:Port ({options.Port}) must be between 1 and 65535.");
+        }
+
+        if (!IsValidHttpsUri(options.DefaultOrganization))
+        {
+            failures.Add($"Redirector:DefaultOrganization ('{options.DefaultOrganization}') must be a valid HTTPS URI.");
+        }
+
+        if (options.BuildsPerPackage < 1)
+        {
+            failures.Add("Redirector:BuildsPerPackage must be at least 1.");
+        }
+
+        if (options.MetadataCacheTtlSeconds < 0)
+        {
+            failures.Add("Redirector:MetadataCacheTtlSeconds cannot be negative.");
+        }
+
+        if (options.MaxInspectedCacheEntries < 1)
+        {
+            failures.Add("Redirector:MaxInspectedCacheEntries must be at least 1.");
+        }
+
+        for (int i = 0; i < options.Packages.Count; i++)
+        {
+            PackageMappingConfig pkg = options.Packages[i];
+            string prefix = $"Redirector:Packages[{i}]";
+
+            if (string.IsNullOrWhiteSpace(pkg.PackageIdentifier))
+            {
+                failures.Add($"{prefix}:PackageIdentifier is required.");
+            }
+
+            if (string.IsNullOrWhiteSpace(pkg.Project))
+            {
+                failures.Add($"{prefix}:Project is required.");
+            }
+
+            if (pkg.DefinitionId <= 0)
+            {
+                failures.Add($"{prefix}:DefinitionId must be greater than 0.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.Organization) && !IsValidHttpsUri(pkg.Organization))
+            {
+                failures.Add($"{prefix}:Organization ('{pkg.Organization}') must be a valid HTTPS URI.");
+            }
+
+            if (options.RequireBranchFilter && string.IsNullOrWhiteSpace(pkg.Branch))
+            {
+                failures.Add($"{prefix}:Branch is required when Redirector:RequireBranchFilter is true.");
+            }
+
+            if (pkg.VersionSource == VersionSourceMode.BuildNumberRegex)
+            {
+                if (string.IsNullOrWhiteSpace(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex is required when VersionSource is BuildNumberRegex.");
+                }
+                else if (!IsValidRegex(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex ('{pkg.VersionRegex}') is not a valid regular expression.");
+                }
+            }
+
+            if (pkg.Installers.Count == 0 && string.IsNullOrWhiteSpace(pkg.YamlManifestPath) && string.IsNullOrWhiteSpace(pkg.ArtifactYamlPath))
+            {
+                failures.Add($"{prefix} must define at least one Installer or a YamlManifestPath/ArtifactYamlPath.");
+            }
+
+            for (int j = 0; j < pkg.Installers.Count; j++)
+            {
+                InstallerMappingConfig inst = pkg.Installers[j];
+                string instPrefix = $"{prefix}:Installers[{j}]";
+                if (string.IsNullOrWhiteSpace(inst.ArtifactName))
+                {
+                    failures.Add($"{instPrefix}:ArtifactName is required.");
+                }
+
+                if (string.IsNullOrWhiteSpace(inst.FilePath)
+                    && string.IsNullOrWhiteSpace(inst.FilePattern)
+                    && string.IsNullOrWhiteSpace(inst.FolderPath))
+                {
+                    failures.Add($"{instPrefix} must specify FilePath, FilePattern, or FolderPath.");
+                }
+            }
+        }
+
+        for (int i = 0; i < options.PipelineSources.Count; i++)
+        {
+            PipelineSourceConfig src = options.PipelineSources[i];
+            string prefix = $"Redirector:PipelineSources[{i}]";
+
+            if (string.IsNullOrWhiteSpace(src.Project))
+            {
+                failures.Add($"{prefix}:Project is required.");
+            }
+
+            if (src.DefinitionId <= 0)
+            {
+                failures.Add($"{prefix}:DefinitionId must be greater than 0.");
+            }
+
+            if (string.IsNullOrWhiteSpace(src.ManifestArtifactName))
+            {
+                failures.Add($"{prefix}:ManifestArtifactName is required.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.Organization) && !IsValidHttpsUri(src.Organization))
+            {
+                failures.Add($"{prefix}:Organization ('{src.Organization}') must be a valid HTTPS URI.");
+            }
+
+            if (options.RequireBranchFilter && string.IsNullOrWhiteSpace(src.Branch))
+            {
+                failures.Add($"{prefix}:Branch is required when Redirector:RequireBranchFilter is true.");
+            }
+
+            if (src.VersionSource == VersionSourceMode.BuildNumberRegex && !string.IsNullOrWhiteSpace(src.VersionRegex) && !IsValidRegex(src.VersionRegex))
+            {
+                failures.Add($"{prefix}:VersionRegex ('{src.VersionRegex}') is not a valid regular expression.");
+            }
+        }
+
+        return failures.Count > 0
+            ? ValidateOptionsResult.Fail(failures)
+            : ValidateOptionsResult.Success;
+    }
+
+    private static bool IsValidHttpsUri(string? value)
+        => Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsValidRegex(string pattern)
+    {
+        try
+        {
+            _ = new Regex(pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+}

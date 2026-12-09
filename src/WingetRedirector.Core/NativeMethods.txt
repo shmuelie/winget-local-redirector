@@ -9,4 +9,6 @@ MsiGetSummaryInformationW
 MsiSummaryInfoGetPropertyW
 MsiCloseHandle
 MSIDBOPEN_READONLY
+MSIDBOPEN_CREATE
+MsiDatabaseCommit
 WIN32_ERROR

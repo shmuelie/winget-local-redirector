@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Reflection.PortableExecutable;
+using Microsoft.Extensions.Logging;
 using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Models;
 
 namespace WingetRedirector.Core.Inspection;
 
-internal sealed class PeMetadataInspector : IInstallerMetadataInspector
+internal sealed class PeMetadataInspector(ILogger? logger = null) : IInstallerMetadataInspector
 {
     private static readonly HashSet<string> SupportedTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,8 +37,8 @@ internal sealed class PeMetadataInspector : IInstallerMetadataInspector
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        string? arch = ReadPeArchitecture(localFilePath);
-        FileVersionInfo? versionInfo = TryGetFileVersionInfo(localFilePath);
+        string? arch = ReadPeArchitecture(localFilePath, originalFileName, logger);
+        FileVersionInfo? versionInfo = TryGetFileVersionInfo(localFilePath, originalFileName, logger);
 
         string? productName = NullIfWhiteSpace(versionInfo?.ProductName);
         string? companyName = NullIfWhiteSpace(versionInfo?.CompanyName);
@@ -75,7 +76,7 @@ internal sealed class PeMetadataInspector : IInstallerMetadataInspector
         });
     }
 
-    private static string? ReadPeArchitecture(string localFilePath)
+    private static string? ReadPeArchitecture(string localFilePath, string originalFileName, ILogger? logger)
     {
         try
         {
@@ -91,8 +92,9 @@ internal sealed class PeMetadataInspector : IInstallerMetadataInspector
                 _ => null,
             };
         }
-        catch (BadImageFormatException)
+        catch (Exception ex) when (ex is BadImageFormatException or IOException)
         {
+            logger?.LogWarning(ex, "Failed to read PE header architecture from '{FileName}'.", originalFileName);
             return null;
         }
     }
@@ -109,14 +111,15 @@ internal sealed class PeMetadataInspector : IInstallerMetadataInspector
         return flags.HasFlag(CorFlags.ILOnly) && !flags.HasFlag(CorFlags.Requires32Bit);
     }
 
-    private static FileVersionInfo? TryGetFileVersionInfo(string localFilePath)
+    private static FileVersionInfo? TryGetFileVersionInfo(string localFilePath, string originalFileName, ILogger? logger)
     {
         try
         {
             return FileVersionInfo.GetVersionInfo(localFilePath);
         }
-        catch (IOException)
+        catch (IOException ex)
         {
+            logger?.LogWarning(ex, "Failed to read FileVersionInfo from '{FileName}'.", originalFileName);
             return null;
         }
     }

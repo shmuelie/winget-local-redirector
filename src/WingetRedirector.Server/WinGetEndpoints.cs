@@ -1,11 +1,17 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using WingetRedirector.Core.Catalog;
+using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Models;
 
 namespace WingetRedirector.Server;
 
 public static class WinGetEndpoints
 {
+    private const string WinGetCustomHeader = "Windows-Package-Manager";
+
     public static IEndpointRouteBuilder MapWinGetSourceEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/information", (ICatalogService catalog) =>
@@ -16,9 +22,16 @@ public static class WinGetEndpoints
 
         endpoints.MapPost("/manifestSearch", async (
             [FromBody] ManifestSearchRequestDto request,
+            HttpContext httpContext,
+            IOptionsMonitor<RedirectorOptions> options,
             ICatalogService catalog,
             CancellationToken cancellationToken) =>
         {
+            if (!IsCallerAuthorized(httpContext, options.CurrentValue.CallerHeaderSecret))
+            {
+                return Results.Unauthorized();
+            }
+
             ManifestSearchResultDto result = await catalog.SearchAsync(request, cancellationToken).ConfigureAwait(false);
             return Results.Ok(result);
         });
@@ -27,10 +40,17 @@ public static class WinGetEndpoints
             string packageIdentifier,
             [FromQuery(Name = "Version")] string? version,
             [FromQuery(Name = "Channel")] string? channel,
-            HttpRequest httpRequest,
+            HttpContext httpContext,
+            IOptionsMonitor<RedirectorOptions> options,
             ICatalogService catalog,
             CancellationToken cancellationToken) =>
         {
+            if (!IsCallerAuthorized(httpContext, options.CurrentValue.CallerHeaderSecret))
+            {
+                return Results.Unauthorized();
+            }
+
+            HttpRequest httpRequest = httpContext.Request;
             string baseUrl = $"{httpRequest.Scheme}://{httpRequest.Host}{httpRequest.PathBase}";
             ManifestSingleResponseDto? manifest = await catalog
                 .GetManifestAsync(packageIdentifier, version, channel, baseUrl, cancellationToken)
@@ -59,9 +79,16 @@ public static class WinGetEndpoints
             int buildId,
             string installerKey,
             HttpContext httpContext,
+            IOptionsMonitor<RedirectorOptions> options,
             ICatalogService catalog,
             CancellationToken cancellationToken) =>
         {
+            if (!IsCallerAuthorized(httpContext, options.CurrentValue.CallerHeaderSecret))
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
             ArtifactDownloadPlan? plan = await catalog
                 .PrepareArtifactDownloadAsync(packageIdentifier, buildId, installerKey, cancellationToken)
                 .ConfigureAwait(false);
@@ -89,5 +116,28 @@ public static class WinGetEndpoints
         });
 
         return endpoints;
+    }
+
+    private static bool IsCallerAuthorized(HttpContext httpContext, string? expectedSecret)
+    {
+        if (string.IsNullOrEmpty(expectedSecret))
+        {
+            return true;
+        }
+
+        if (!httpContext.Request.Headers.TryGetValue(WinGetCustomHeader, out var values))
+        {
+            return false;
+        }
+
+        string? provided = values.FirstOrDefault();
+        if (string.IsNullOrEmpty(provided))
+        {
+            return false;
+        }
+
+        byte[] expectedBytes = Encoding.UTF8.GetBytes(expectedSecret);
+        byte[] providedBytes = Encoding.UTF8.GetBytes(provided);
+        return CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 }

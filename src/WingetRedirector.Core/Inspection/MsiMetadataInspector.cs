@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.System.ApplicationInstallationAndServicing;
@@ -6,7 +7,7 @@ using WingetRedirector.Core.Models;
 
 namespace WingetRedirector.Core.Inspection;
 
-internal sealed unsafe class MsiMetadataInspector : IInstallerMetadataInspector
+internal sealed unsafe class MsiMetadataInspector(ILogger? logger = null) : IInstallerMetadataInspector
 {
     private const uint PidTemplate = 7;
 
@@ -46,6 +47,10 @@ internal sealed unsafe class MsiMetadataInspector : IInstallerMetadataInspector
 
         if (openStatus != 0 || dbHandle.Value == 0)
         {
+            logger?.LogWarning(
+                "MsiOpenDatabase failed for '{FileName}' with Win32 status {StatusCode}; returning fallback metadata.",
+                originalFileName,
+                openStatus);
             return Task.FromResult(new InspectedArtifactMetadata
             {
                 InstallerSha256 = sha256Hex,

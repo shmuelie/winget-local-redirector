@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.System.ApplicationInstallationAndServicing;
 using WingetRedirector.Core.Inspection;
 using Xunit;
 
@@ -144,5 +147,119 @@ public sealed class InspectorTests
         {
             File.Delete(tempPath);
         }
+    }
+
+    [Fact]
+    public async Task DeterministicZipBuilder_CancelsProducerWhenDestinationThrowsWithoutHanging()
+    {
+        byte[] largeChunk = new byte[256 * 1024];
+        new Random(42).NextBytes(largeChunk);
+        List<DeterministicZipInput> inputs =
+        [
+            new("big1.bin", _ => Task.FromResult<Stream>(new MemoryStream(largeChunk))),
+            new("big2.bin", _ => Task.FromResult<Stream>(new MemoryStream(largeChunk))),
+            new("big3.bin", _ => Task.FromResult<Stream>(new MemoryStream(largeChunk))),
+        ];
+
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using var failingDest = new ThrowingWriteStream();
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await DeterministicZipBuilder.WriteDeterministicZipAsync(failingDest, inputs, ct)
+                .WaitAsync(TimeSpan.FromSeconds(5), ct));
+    }
+
+    [Fact]
+    public async Task MsiInspector_ExtractsRealMsiPropertiesAndArpEntry()
+    {
+        string tempMsi = Path.Combine(Path.GetTempPath(), $"real-test-{Guid.NewGuid():N}.msi");
+        try
+        {
+            CreateSampleMsi(tempMsi);
+
+            await using FileStream fs = File.OpenRead(tempMsi);
+            var inspector = new CompositeInstallerInspector();
+            InspectedArtifactMetadata meta = await inspector.InspectStreamAsync(
+                fs,
+                "contoso.msi",
+                mapping: null,
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal("msi", meta.InstallerType);
+            Assert.Equal("{11111111-2222-3333-4444-555555555555}", meta.ProductCode);
+            Assert.Equal("{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}", meta.UpgradeCode);
+            Assert.Equal("3.4.5", meta.PackageVersion);
+            Assert.Equal("Contoso MSI Product", meta.PackageName);
+            Assert.Equal("Contoso Inc", meta.Publisher);
+            Assert.NotNull(meta.AppsAndFeaturesEntries);
+            Assert.Single(meta.AppsAndFeaturesEntries!);
+        }
+        finally
+        {
+            if (File.Exists(tempMsi))
+            {
+                File.Delete(tempMsi);
+            }
+        }
+    }
+
+    private static unsafe void CreateSampleMsi(string tempMsi)
+    {
+        MSIHANDLE db = default;
+        fixed (char* pathPtr = tempMsi)
+        {
+            uint status = PInvoke.MsiOpenDatabase(new PCWSTR(pathPtr), new PCWSTR((char*)PInvoke.MSIDBOPEN_CREATE), &db);
+            Assert.Equal(0u, status);
+        }
+
+        try
+        {
+            ExecSql(db, "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL PRIMARY KEY `Property`)");
+            ExecSql(db, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{11111111-2222-3333-4444-555555555555}')");
+            ExecSql(db, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('UpgradeCode', '{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}')");
+            ExecSql(db, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '3.4.5')");
+            ExecSql(db, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductName', 'Contoso MSI Product')");
+            ExecSql(db, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'Contoso Inc')");
+            Assert.Equal(0u, PInvoke.MsiDatabaseCommit(db));
+        }
+        finally
+        {
+            _ = PInvoke.MsiCloseHandle(db);
+        }
+    }
+
+    private static unsafe void ExecSql(MSIHANDLE db, string sql)
+    {
+        MSIHANDLE view = default;
+        fixed (char* sqlPtr = sql)
+        {
+            Assert.Equal(0u, PInvoke.MsiDatabaseOpenView(db, new PCWSTR(sqlPtr), &view));
+        }
+
+        try
+        {
+            Assert.Equal(0u, PInvoke.MsiViewExecute(view, default(MSIHANDLE)));
+        }
+        finally
+        {
+            _ = PInvoke.MsiCloseHandle(view);
+        }
+    }
+
+    private sealed class ThrowingWriteStream : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => 0;
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException("Simulated disk full.");
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => Task.FromException(new IOException("Simulated disk full."));
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException(new IOException("Simulated disk full."));
     }
 }

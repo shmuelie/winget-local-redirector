@@ -16,6 +16,12 @@ public sealed class RedirectorOptions
 
     public int MetadataCacheTtlSeconds { get; set; } = 300;
 
+    public int MaxInspectedCacheEntries { get; set; } = 500;
+
+    public string? CallerHeaderSecret { get; set; }
+
+    public bool RequireBranchFilter { get; set; }
+
     public string MetadataCachePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "winget-local-redirector",
