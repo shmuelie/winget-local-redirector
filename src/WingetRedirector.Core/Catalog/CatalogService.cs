@@ -62,57 +62,90 @@ internal sealed class CatalogService(
         CancellationToken cancellationToken = default)
     {
         RedirectorOptions opts = optionsMonitor.CurrentValue;
+        IReadOnlyList<CatalogPackageEntry> catalogEntries = await GetEffectiveCatalogPackagesAsync(opts, cancellationToken)
+            .ConfigureAwait(false);
+
         List<ManifestSearchResponseItemDto> matches = [];
         int maxResults = request.MaximumResults is > 0 ? request.MaximumResults.Value : int.MaxValue;
 
-        foreach (PackageMappingConfig pkg in opts.Packages)
+        foreach (CatalogPackageEntry entry in catalogEntries)
         {
             if (matches.Count >= maxResults)
             {
                 break;
             }
 
+            PackageMappingConfig pkg = entry.Package;
             AdoOrgContext org = ResolveOrg(opts, pkg);
-            ParsedWinGetYamlManifest? localYaml = LoadLocalYamlIfConfigured(pkg);
-            IReadOnlyList<InspectedArtifactMetadata> cachedInspected = metadataCache
-                .GetInspectedForPipeline(org.OrganizationUrl, pkg.Project, pkg.DefinitionId);
-
-            if (!MatchesSearchCriteria(pkg, localYaml, cachedInspected, request))
-            {
-                continue;
-            }
-
             int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-            string buildsKey = $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
+            string buildsKey = BuildBuildsCacheKey(org, pkg, top);
 
             IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
                 buildsKey,
                 ct => adoClient.GetSucceededBuildsAsync(org, pkg.Project, pkg.DefinitionId, pkg.Branch, top, ct),
                 cancellationToken).ConfigureAwait(false);
 
-            if (builds.Count == 0)
+            List<AdoBuildInfo> relevantBuilds = entry.PreloadedBuildManifests is not null
+                ? builds.Where(b => entry.PreloadedBuildManifests.ContainsKey(b.Id)).ToList()
+                : builds.ToList();
+
+            if (relevantBuilds.Count == 0)
+            {
+                continue;
+            }
+
+            ParsedWinGetYamlManifest? localYaml = LoadLocalYamlIfConfigured(pkg);
+            ParsedWinGetYamlManifest? latestYaml = localYaml ?? await TryLoadArtifactYamlAsync(
+                org,
+                pkg,
+                relevantBuilds[0],
+                entry.PreloadedBuildManifests,
+                cancellationToken).ConfigureAwait(false);
+
+            IReadOnlyList<InspectedArtifactMetadata> cachedInspected = metadataCache
+                .GetInspectedForPipeline(org.OrganizationUrl, pkg.Project, pkg.DefinitionId);
+
+            if (!MatchesSearchCriteria(pkg, latestYaml, cachedInspected, request))
             {
                 continue;
             }
 
             List<ManifestSearchVersionDto> versionDtos = [];
-            foreach (AdoBuildInfo build in builds)
+            foreach (AdoBuildInfo build in relevantBuilds)
             {
+                ParsedWinGetYamlManifest? buildYaml = localYaml ?? await TryLoadArtifactYamlAsync(
+                    org,
+                    pkg,
+                    build,
+                    entry.PreloadedBuildManifests,
+                    cancellationToken).ConfigureAwait(false);
+
                 (string version, List<InspectedArtifactMetadata> inspectedList) =
-                    await ResolveBuildVersionAndCachedMetadataAsync(org, pkg, build, localYaml, forceInspectForVersion: pkg.VersionSource == VersionSourceMode.PackageMetadata, cancellationToken)
-                    .ConfigureAwait(false);
+                    await ResolveBuildVersionAndCachedMetadataAsync(
+                        org,
+                        pkg,
+                        build,
+                        buildYaml,
+                        entry.PreferredInstallerArtifactName,
+                        forceInspectForVersion: pkg.VersionSource == VersionSourceMode.PackageMetadata && string.IsNullOrWhiteSpace(buildYaml?.PackageVersion),
+                        cancellationToken).ConfigureAwait(false);
 
                 List<string> pfns = CollectDistinct(
                     pkg.Installers.Select(i => i.PackageFamilyName)
+                        .Concat(buildYaml?.Installers.Select(i => i.PackageFamilyName) ?? [])
                         .Concat(inspectedList.Select(m => m.PackageFamilyName)));
                 List<string> productCodes = CollectDistinct(
                     pkg.Installers.Select(i => i.ProductCode)
-                        .Concat(inspectedList.Select(m => m.ProductCode)));
+                        .Concat(buildYaml?.Installers.Select(i => i.ProductCode) ?? [])
+                        .Concat(inspectedList.Select(m => m.ProductCode))
+                        .Concat(buildYaml?.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.ProductCode) ?? []));
                 List<string> upgradeCodes = CollectDistinct(
                     pkg.Installers.Select(i => i.UpgradeCode)
+                        .Concat(buildYaml?.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.UpgradeCode) ?? [])
                         .Concat(inspectedList.Select(m => m.UpgradeCode)));
                 List<string> arpVersions = CollectDistinct(
                     pkg.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.DisplayVersion)
+                        .Concat(buildYaml?.Installers.SelectMany(i => i.AppsAndFeaturesEntries ?? []).Select(e => e.DisplayVersion) ?? [])
                         .Concat(inspectedList.SelectMany(m => m.AppsAndFeaturesEntries ?? []).Select(e => e.DisplayVersion)));
 
                 versionDtos.Add(new ManifestSearchVersionDto
@@ -132,8 +165,8 @@ internal sealed class CatalogService(
             matches.Add(new ManifestSearchResponseItemDto
             {
                 PackageIdentifier = pkg.PackageIdentifier,
-                PackageName = pkg.PackageName ?? localYaml?.PackageName ?? firstCachedName ?? pkg.PackageIdentifier,
-                Publisher = pkg.Publisher ?? localYaml?.Publisher ?? firstCachedPublisher ?? "Unknown",
+                PackageName = pkg.PackageName ?? latestYaml?.PackageName ?? firstCachedName ?? pkg.PackageIdentifier,
+                Publisher = pkg.Publisher ?? latestYaml?.Publisher ?? firstCachedPublisher ?? "Unknown",
                 Versions = versionDtos,
             });
         }
@@ -152,14 +185,18 @@ internal sealed class CatalogService(
         CancellationToken cancellationToken = default)
     {
         RedirectorOptions opts = optionsMonitor.CurrentValue;
-        PackageMappingConfig? pkg = opts.Packages.FirstOrDefault(p =>
-            string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+        IReadOnlyList<CatalogPackageEntry> catalogEntries = await GetEffectiveCatalogPackagesAsync(opts, cancellationToken)
+            .ConfigureAwait(false);
 
-        if (pkg is null)
+        CatalogPackageEntry? entry = catalogEntries.FirstOrDefault(e =>
+            string.Equals(e.Package.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+
+        if (entry is null)
         {
             return null;
         }
 
+        PackageMappingConfig pkg = entry.Package;
         if (!string.IsNullOrWhiteSpace(channel) && !string.Equals(pkg.Channel, channel, StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -167,7 +204,7 @@ internal sealed class CatalogService(
 
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-        string buildsKey = $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
+        string buildsKey = BuildBuildsCacheKey(org, pkg, top);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
@@ -184,6 +221,11 @@ internal sealed class CatalogService(
 
         foreach (AdoBuildInfo build in builds)
         {
+            if (entry.PreloadedBuildManifests is not null && !entry.PreloadedBuildManifests.ContainsKey(build.Id))
+            {
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(version) && pkg.VersionSource != VersionSourceMode.PackageMetadata)
             {
                 string candidateVersion = ResolveVersionString(pkg, build, localYaml, []);
@@ -193,8 +235,28 @@ internal sealed class CatalogService(
                 }
             }
 
-            ParsedWinGetYamlManifest? effectiveYaml = localYaml ?? await TryLoadArtifactYamlAsync(org, pkg, build, cancellationToken).ConfigureAwait(false);
-            List<ResolvedInstallerEntry> resolvedInstallers = await ResolveAndInspectInstallersAsync(org, pkg, build, effectiveYaml, cancellationToken).ConfigureAwait(false);
+            ParsedWinGetYamlManifest? effectiveYaml = localYaml ?? await TryLoadArtifactYamlAsync(
+                org,
+                pkg,
+                build,
+                entry.PreloadedBuildManifests,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(version)
+                && pkg.VersionSource == VersionSourceMode.PackageMetadata
+                && !string.IsNullOrWhiteSpace(effectiveYaml?.PackageVersion)
+                && !string.Equals(effectiveYaml.PackageVersion, version, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            List<ResolvedInstallerEntry> resolvedInstallers = await ResolveAndInspectInstallersAsync(
+                org,
+                pkg,
+                build,
+                effectiveYaml,
+                entry.PreferredInstallerArtifactName,
+                cancellationToken).ConfigureAwait(false);
 
             if (resolvedInstallers.Count == 0)
             {
@@ -208,7 +270,7 @@ internal sealed class CatalogService(
             }
 
             List<InstallerDto> installerDtos = resolvedInstallers
-                .Select((entry, idx) => BuildInstallerDto(pkg, build, idx, entry, baseUrl))
+                .Select((resolved, idx) => BuildInstallerDto(pkg, build, idx, resolved, baseUrl))
                 .ToList();
 
             string? firstName = resolvedInstallers.Select(r => r.Inspected.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
@@ -265,16 +327,20 @@ internal sealed class CatalogService(
         }
 
         RedirectorOptions opts = optionsMonitor.CurrentValue;
-        PackageMappingConfig? pkg = opts.Packages.FirstOrDefault(p =>
-            string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
-        if (pkg is null)
+        IReadOnlyList<CatalogPackageEntry> catalogEntries = await GetEffectiveCatalogPackagesAsync(opts, cancellationToken)
+            .ConfigureAwait(false);
+
+        CatalogPackageEntry? entry = catalogEntries.FirstOrDefault(e =>
+            string.Equals(e.Package.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
         {
             return null;
         }
 
+        PackageMappingConfig pkg = entry.Package;
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-        string buildsKey = $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
+        string buildsKey = BuildBuildsCacheKey(org, pkg, top);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
@@ -287,7 +353,17 @@ internal sealed class CatalogService(
             return null;
         }
 
-        List<ResolvedInstallerTarget> targets = await ResolveInstallerTargetsAsync(org, pkg, build, cancellationToken).ConfigureAwait(false);
+        ParsedWinGetYamlManifest? effectiveYaml = LoadLocalYamlIfConfigured(pkg)
+            ?? await TryLoadArtifactYamlAsync(org, pkg, build, entry.PreloadedBuildManifests, cancellationToken).ConfigureAwait(false);
+
+        List<ResolvedInstallerTarget> targets = await ResolveInstallerTargetsAsync(
+            org,
+            pkg,
+            build,
+            effectiveYaml,
+            entry.PreferredInstallerArtifactName,
+            cancellationToken).ConfigureAwait(false);
+
         if (installerIndex >= targets.Count)
         {
             return null;
@@ -331,18 +407,158 @@ internal sealed class CatalogService(
             });
     }
 
+    private async Task<IReadOnlyList<CatalogPackageEntry>> GetEffectiveCatalogPackagesAsync(
+        RedirectorOptions opts,
+        CancellationToken cancellationToken)
+    {
+        List<CatalogPackageEntry> entries = opts.Packages
+            .Select(p => new CatalogPackageEntry(p, null, null))
+            .ToList();
+
+        if (opts.PipelineSources.Count == 0)
+        {
+            return entries;
+        }
+
+        HashSet<string> explicitIds = opts.Packages
+            .Select(p => p.PackageIdentifier)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (PipelineSourceConfig source in opts.PipelineSources)
+        {
+            AdoOrgContext org = new(source.Organization ?? opts.DefaultOrganization, source.TenantId ?? opts.DefaultTenantId);
+            int top = Math.Max(1, source.BuildsCount ?? opts.BuildsPerPackage);
+            string buildsKey = $"builds|{org.OrganizationUrl}|{source.Project}|{source.DefinitionId}|{source.Branch ?? ""}|{top}";
+
+            IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
+                buildsKey,
+                ct => adoClient.GetSucceededBuildsAsync(org, source.Project, source.DefinitionId, source.Branch, top, ct),
+                cancellationToken).ConfigureAwait(false);
+
+            Dictionary<string, Dictionary<int, ParsedWinGetYamlManifest>> discoveredByPkg = new(StringComparer.OrdinalIgnoreCase);
+
+            foreach (AdoBuildInfo build in builds)
+            {
+                IReadOnlyList<ParsedWinGetYamlManifest> manifests = await DiscoverManifestsInBuildAsync(
+                    org,
+                    source,
+                    build.Id,
+                    cancellationToken).ConfigureAwait(false);
+
+                foreach (ParsedWinGetYamlManifest manifest in manifests)
+                {
+                    if (string.IsNullOrWhiteSpace(manifest.PackageIdentifier) || explicitIds.Contains(manifest.PackageIdentifier))
+                    {
+                        continue;
+                    }
+
+                    if (!discoveredByPkg.TryGetValue(manifest.PackageIdentifier, out Dictionary<int, ParsedWinGetYamlManifest>? byBuild))
+                    {
+                        byBuild = [];
+                        discoveredByPkg[manifest.PackageIdentifier] = byBuild;
+                    }
+
+                    byBuild.TryAdd(build.Id, manifest);
+                }
+            }
+
+            foreach ((string pkgId, Dictionary<int, ParsedWinGetYamlManifest> byBuild) in discoveredByPkg)
+            {
+                ParsedWinGetYamlManifest? latest = builds
+                    .Select(b => byBuild.GetValueOrDefault(b.Id))
+                    .FirstOrDefault(m => m is not null);
+
+                var synthetic = new PackageMappingConfig
+                {
+                    PackageIdentifier = pkgId,
+                    PackageLocale = latest?.PackageLocale ?? "en-US",
+                    Organization = source.Organization,
+                    TenantId = source.TenantId,
+                    Project = source.Project,
+                    DefinitionId = source.DefinitionId,
+                    Branch = source.Branch,
+                    Channel = source.Channel,
+                    BuildsCount = source.BuildsCount,
+                    VersionSource = source.VersionSource,
+                    VersionRegex = source.VersionRegex,
+                    ManifestArtifactName = source.ManifestArtifactName,
+                    TrustManifestHashes = source.TrustManifestHashes,
+                };
+
+                entries.Add(new CatalogPackageEntry(synthetic, byBuild, source.InstallerArtifactName));
+                explicitIds.Add(pkgId);
+            }
+        }
+
+        return entries;
+    }
+
+    private async Task<IReadOnlyList<ParsedWinGetYamlManifest>> DiscoverManifestsInBuildAsync(
+        AdoOrgContext org,
+        PipelineSourceConfig source,
+        int buildId,
+        CancellationToken cancellationToken)
+    {
+        string key = $"pipeline-discover|{org.OrganizationUrl}|{source.Project}|{buildId}|{source.ManifestArtifactName}|{source.ManifestRootPath}";
+        return await metadataCache.GetOrCreateArtifactMetadataAsync(key, async ct =>
+        {
+            AdoArtifactDescriptor? artifact = await adoClient
+                .GetArtifactAsync(org, source.Project, buildId, source.ManifestArtifactName, ct)
+                .ConfigureAwait(false);
+
+            if (artifact is null)
+            {
+                return [];
+            }
+
+            IReadOnlyList<AdoArtifactFileEntry> files = await ListArtifactFilesCachedAsync(org, source.Project, buildId, artifact, ct)
+                .ConfigureAwait(false);
+
+            string rootPrefix = source.ManifestRootPath.Replace('\\', '/').Trim('/');
+            List<AdoArtifactFileEntry> manifestFiles = files
+                .Where(f => WinGetYamlManifestLoader.IsSupportedManifestFile(f.Path))
+                .Where(f => string.IsNullOrEmpty(rootPrefix)
+                    || f.Path.TrimStart('/').StartsWith(rootPrefix + "/", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(f.Path.TrimStart('/'), rootPrefix, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (manifestFiles.Count == 0)
+            {
+                return [];
+            }
+
+            List<(string FileName, string Content)> loaded = await ReadArtifactTextFilesAsync(
+                org,
+                source.Project,
+                buildId,
+                artifact,
+                manifestFiles,
+                ct).ConfigureAwait(false);
+
+            return WinGetYamlManifestLoader.ParseManifestFilesGroupedByPackage(loaded).ToArray();
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<(string Version, List<InspectedArtifactMetadata> Inspected)> ResolveBuildVersionAndCachedMetadataAsync(
         AdoOrgContext org,
         PackageMappingConfig pkg,
         AdoBuildInfo build,
-        ParsedWinGetYamlManifest? localYaml,
+        ParsedWinGetYamlManifest? effectiveYaml,
+        string? preferredInstallerArtifactName,
         bool forceInspectForVersion,
         CancellationToken cancellationToken)
     {
         List<InspectedArtifactMetadata> inspected = [];
         if (forceInspectForVersion)
         {
-            List<ResolvedInstallerEntry> resolved = await ResolveAndInspectInstallersAsync(org, pkg, build, localYaml, cancellationToken).ConfigureAwait(false);
+            List<ResolvedInstallerEntry> resolved = await ResolveAndInspectInstallersAsync(
+                org,
+                pkg,
+                build,
+                effectiveYaml,
+                preferredInstallerArtifactName,
+                cancellationToken).ConfigureAwait(false);
             inspected.AddRange(resolved.Select(r => r.Inspected));
         }
         else
@@ -357,7 +573,7 @@ internal sealed class CatalogService(
             }
         }
 
-        string version = ResolveVersionString(pkg, build, localYaml, inspected);
+        string version = ResolveVersionString(pkg, build, effectiveYaml, inspected);
         return (version, inspected);
     }
 
@@ -366,20 +582,40 @@ internal sealed class CatalogService(
         PackageMappingConfig pkg,
         AdoBuildInfo build,
         ParsedWinGetYamlManifest? yaml,
+        string? preferredInstallerArtifactName,
         CancellationToken cancellationToken)
     {
-        List<ResolvedInstallerTarget> targets = await ResolveInstallerTargetsAsync(org, pkg, build, cancellationToken).ConfigureAwait(false);
+        List<ResolvedInstallerTarget> targets = await ResolveInstallerTargetsAsync(
+            org,
+            pkg,
+            build,
+            yaml,
+            preferredInstallerArtifactName,
+            cancellationToken).ConfigureAwait(false);
+
         List<ResolvedInstallerEntry> results = [];
 
         foreach (ResolvedInstallerTarget target in targets)
         {
-            string cacheKey = BuildInspectionCacheKey(org, pkg, build.Id, target.Mapping);
-            InspectedArtifactMetadata inspected = await metadataCache.GetOrComputeInspectedMetadataAsync(
-                cacheKey,
-                ct => InspectTargetAsync(org, pkg, build, target, ct),
-                cancellationToken).ConfigureAwait(false);
+            YamlInstallerTemplate? yamlInstaller = target.YamlOverride ?? MatchYamlInstaller(yaml, target.Mapping, inspected: null);
+            InspectedArtifactMetadata inspected;
 
-            YamlInstallerTemplate? yamlInstaller = MatchYamlInstaller(yaml, target.Mapping, inspected);
+            if (pkg.TrustManifestHashes
+                && !target.IsFolderZip
+                && IsValidSha256(yamlInstaller?.InstallerSha256))
+            {
+                inspected = BuildMetadataFromYaml(yamlInstaller!, target.Files[0].Size, yaml?.PackageVersion);
+            }
+            else
+            {
+                string cacheKey = BuildInspectionCacheKey(org, pkg, build.Id, target.Mapping);
+                inspected = await metadataCache.GetOrComputeInspectedMetadataAsync(
+                    cacheKey,
+                    ct => InspectTargetAsync(org, pkg, build, target, ct),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            yamlInstaller ??= MatchYamlInstaller(yaml, target.Mapping, inspected);
             results.Add(new ResolvedInstallerEntry(target.Mapping, target.Files[0], inspected, yamlInstaller));
         }
 
@@ -447,28 +683,47 @@ internal sealed class CatalogService(
         AdoOrgContext org,
         PackageMappingConfig pkg,
         AdoBuildInfo build,
+        ParsedWinGetYamlManifest? effectiveYaml,
+        string? preferredInstallerArtifactName,
+        CancellationToken cancellationToken)
+    {
+        if (pkg.Installers.Count > 0)
+        {
+            return await ResolveExplicitInstallersAsync(org, pkg, build, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (effectiveYaml?.Installers is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        return await ResolveYamlDrivenInstallersAsync(
+            org,
+            pkg,
+            build,
+            effectiveYaml.Installers,
+            preferredInstallerArtifactName,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<List<ResolvedInstallerTarget>> ResolveExplicitInstallersAsync(
+        AdoOrgContext org,
+        PackageMappingConfig pkg,
+        AdoBuildInfo build,
         CancellationToken cancellationToken)
     {
         List<ResolvedInstallerTarget> targets = [];
         foreach (InstallerMappingConfig mapping in pkg.Installers)
         {
-            string artifactKey = $"artifact|{org.OrganizationUrl}|{pkg.Project}|{build.Id}|{mapping.ArtifactName}";
-            AdoArtifactDescriptor? artifact = await metadataCache.GetOrCreateArtifactMetadataAsync(
-                artifactKey,
-                async ct => await adoClient.GetArtifactAsync(org, pkg.Project, build.Id, mapping.ArtifactName, ct).ConfigureAwait(false)
-                    ?? new AdoArtifactDescriptor(string.Empty, null, null, null),
-                cancellationToken).ConfigureAwait(false);
-
-            if (string.IsNullOrEmpty(artifact.Name))
+            AdoArtifactDescriptor? artifact = await GetArtifactCachedAsync(org, pkg.Project, build.Id, mapping.ArtifactName, cancellationToken)
+                .ConfigureAwait(false);
+            if (artifact is null)
             {
                 continue;
             }
 
-            string filesKey = $"files|{org.OrganizationUrl}|{pkg.Project}|{build.Id}|{mapping.ArtifactName}";
-            IReadOnlyList<AdoArtifactFileEntry> files = await metadataCache.GetOrListArtifactFilesAsync(
-                filesKey,
-                ct => adoClient.ListArtifactFilesAsync(org, pkg.Project, build.Id, artifact, ct),
-                cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<AdoArtifactFileEntry> files = await ListArtifactFilesCachedAsync(org, pkg.Project, build.Id, artifact, cancellationToken)
+                .ConfigureAwait(false);
 
             if (!string.IsNullOrWhiteSpace(mapping.FolderPath))
             {
@@ -481,92 +736,383 @@ internal sealed class CatalogService(
 
                 if (folderFiles.Count > 0)
                 {
-                    targets.Add(new ResolvedInstallerTarget(mapping, artifact, folderFiles, IsFolderZip: true));
+                    targets.Add(new ResolvedInstallerTarget(mapping, artifact, folderFiles, IsFolderZip: true, YamlOverride: null));
                 }
                 continue;
             }
 
-            AdoArtifactFileEntry? matchedFile = null;
-            if (!string.IsNullOrWhiteSpace(mapping.FilePath))
-            {
-                string targetPath = mapping.FilePath.Replace('\\', '/');
-                if (!targetPath.StartsWith('/'))
-                {
-                    targetPath = "/" + targetPath;
-                }
-
-                matchedFile = files.FirstOrDefault(f => string.Equals(f.Path, targetPath, StringComparison.OrdinalIgnoreCase));
-            }
-            else if (!string.IsNullOrWhiteSpace(mapping.FilePattern))
-            {
-                string pattern = mapping.FilePattern.Replace('\\', '/').TrimStart('/');
-                if (pattern.StartsWith("**/", StringComparison.Ordinal))
-                {
-                    pattern = pattern[3..];
-                }
-
-                matchedFile = files.FirstOrDefault(f =>
-                    FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(f.Path))
-                    || FileSystemName.MatchesSimpleExpression(pattern, f.Path.TrimStart('/')));
-            }
-
+            AdoArtifactFileEntry? matchedFile = MatchSingleFile(files, mapping.FilePath, mapping.FilePattern);
             if (matchedFile is not null)
             {
-                targets.Add(new ResolvedInstallerTarget(mapping, artifact, [matchedFile], IsFolderZip: false));
+                targets.Add(new ResolvedInstallerTarget(mapping, artifact, [matchedFile], IsFolderZip: false, YamlOverride: null));
             }
         }
 
         return targets;
     }
 
+    private async Task<List<ResolvedInstallerTarget>> ResolveYamlDrivenInstallersAsync(
+        AdoOrgContext org,
+        PackageMappingConfig pkg,
+        AdoBuildInfo build,
+        IReadOnlyList<YamlInstallerTemplate> yamlInstallers,
+        string? preferredInstallerArtifactName,
+        CancellationToken cancellationToken)
+    {
+        List<AdoArtifactDescriptor> candidateArtifacts = [];
+        if (!string.IsNullOrWhiteSpace(preferredInstallerArtifactName))
+        {
+            AdoArtifactDescriptor? preferred = await GetArtifactCachedAsync(org, pkg.Project, build.Id, preferredInstallerArtifactName, cancellationToken)
+                .ConfigureAwait(false);
+            if (preferred is not null)
+            {
+                candidateArtifacts.Add(preferred);
+            }
+        }
+
+        if (candidateArtifacts.Count == 0)
+        {
+            IReadOnlyList<AdoArtifactDescriptor> allArtifacts = await ListAllArtifactsCachedAsync(org, pkg.Project, build.Id, cancellationToken)
+                .ConfigureAwait(false);
+            candidateArtifacts.AddRange(allArtifacts);
+        }
+
+        List<(AdoArtifactDescriptor Artifact, IReadOnlyList<AdoArtifactFileEntry> Files)> artifactInventories = [];
+        foreach (AdoArtifactDescriptor artifact in candidateArtifacts)
+        {
+            IReadOnlyList<AdoArtifactFileEntry> files = await ListArtifactFilesCachedAsync(org, pkg.Project, build.Id, artifact, cancellationToken)
+                .ConfigureAwait(false);
+            artifactInventories.Add((artifact, files));
+        }
+
+        List<ResolvedInstallerTarget> targets = [];
+        foreach (YamlInstallerTemplate yamlInstaller in yamlInstallers)
+        {
+            (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)? match = MatchYamlInstallerToArtifactFile(yamlInstaller, artifactInventories);
+            if (match is null)
+            {
+                // ado_only: skip installers whose target file is not present in the build's artifacts.
+                continue;
+            }
+
+            var syntheticMapping = new InstallerMappingConfig
+            {
+                ArtifactName = match.Value.Artifact.Name,
+                FilePath = match.Value.File.Path,
+                InstallerType = yamlInstaller.InstallerType,
+                NestedInstallerType = yamlInstaller.NestedInstallerType,
+                Architecture = yamlInstaller.Architecture,
+                Scope = yamlInstaller.Scope,
+                InstallerLocale = yamlInstaller.InstallerLocale,
+            };
+
+            targets.Add(new ResolvedInstallerTarget(syntheticMapping, match.Value.Artifact, [match.Value.File], IsFolderZip: false, YamlOverride: yamlInstaller));
+        }
+
+        return targets;
+    }
+
+    private static (AdoArtifactDescriptor Artifact, AdoArtifactFileEntry File)? MatchYamlInstallerToArtifactFile(
+        YamlInstallerTemplate yamlInstaller,
+        List<(AdoArtifactDescriptor Artifact, IReadOnlyList<AdoArtifactFileEntry> Files)> inventories)
+    {
+        if (!string.IsNullOrWhiteSpace(yamlInstaller.InstallerUrl))
+        {
+            string urlOrPath = yamlInstaller.InstallerUrl.Trim();
+            string relativeCandidate = Uri.TryCreate(urlOrPath, UriKind.Absolute, out Uri? absUri)
+                ? absUri.AbsolutePath
+                : urlOrPath;
+
+            string normalizedRel = relativeCandidate.Replace('\\', '/');
+            if (!normalizedRel.StartsWith('/'))
+            {
+                normalizedRel = "/" + normalizedRel;
+            }
+
+            string targetFileName = Path.GetFileName(normalizedRel);
+
+            foreach ((AdoArtifactDescriptor artifact, IReadOnlyList<AdoArtifactFileEntry> files) in inventories)
+            {
+                AdoArtifactFileEntry? exact = files.FirstOrDefault(f =>
+                    string.Equals(f.Path, normalizedRel, StringComparison.OrdinalIgnoreCase));
+                if (exact is not null)
+                {
+                    return (artifact, exact);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(targetFileName))
+            {
+                foreach ((AdoArtifactDescriptor artifact, IReadOnlyList<AdoArtifactFileEntry> files) in inventories)
+                {
+                    AdoArtifactFileEntry? byName = files.FirstOrDefault(f =>
+                        string.Equals(Path.GetFileName(f.Path), targetFileName, StringComparison.OrdinalIgnoreCase));
+                    if (byName is not null)
+                    {
+                        return (artifact, byName);
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        string[] candidateExtensions = (yamlInstaller.InstallerType?.ToLowerInvariant()) switch
+        {
+            "msix" => [".msix", ".msixbundle"],
+            "appx" => [".appx", ".appxbundle"],
+            "msi" or "wix" => [".msi"],
+            "zip" => [".zip"],
+            "exe" or "inno" or "nullsoft" or "burn" or "portable" => [".exe"],
+            _ => [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".zip"],
+        };
+
+        string? arch = yamlInstaller.Architecture;
+        foreach ((AdoArtifactDescriptor artifact, IReadOnlyList<AdoArtifactFileEntry> files) in inventories)
+        {
+            List<AdoArtifactFileEntry> extMatches = files
+                .Where(f => candidateExtensions.Any(ext => f.Path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            if (extMatches.Count == 0)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(arch))
+            {
+                AdoArtifactFileEntry? archMatch = extMatches.FirstOrDefault(f =>
+                    Path.GetFileName(f.Path).Contains(arch, StringComparison.OrdinalIgnoreCase));
+                if (archMatch is not null)
+                {
+                    return (artifact, archMatch);
+                }
+            }
+
+            return (artifact, extMatches[0]);
+        }
+
+        return null;
+    }
+
     private async Task<ParsedWinGetYamlManifest?> TryLoadArtifactYamlAsync(
         AdoOrgContext org,
         PackageMappingConfig pkg,
         AdoBuildInfo build,
+        IReadOnlyDictionary<int, ParsedWinGetYamlManifest>? preloadedBuildManifests,
         CancellationToken cancellationToken)
     {
+        if (preloadedBuildManifests is not null)
+        {
+            return preloadedBuildManifests.GetValueOrDefault(build.Id);
+        }
+
         if (string.IsNullOrWhiteSpace(pkg.ArtifactYamlPath))
         {
             return null;
         }
 
-        string key = $"artifact-yaml|{org.OrganizationUrl}|{pkg.Project}|{build.Id}|{pkg.ArtifactYamlPath}";
+        string key = $"artifact-manifest|{org.OrganizationUrl}|{pkg.Project}|{build.Id}|{pkg.ManifestArtifactName ?? ""}|{pkg.ArtifactYamlPath}";
         return await metadataCache.GetOrCreateArtifactMetadataAsync(key, async ct =>
         {
-            foreach (string artifactName in pkg.Installers.Select(i => i.ArtifactName).Distinct(StringComparer.OrdinalIgnoreCase))
+            List<AdoArtifactDescriptor> artifactsToSearch = [];
+            if (!string.IsNullOrWhiteSpace(pkg.ManifestArtifactName))
             {
-                AdoArtifactDescriptor? artifact = await adoClient.GetArtifactAsync(org, pkg.Project, build.Id, artifactName, ct).ConfigureAwait(false);
-                if (artifact is null)
+                AdoArtifactDescriptor? explicitArtifact = await GetArtifactCachedAsync(org, pkg.Project, build.Id, pkg.ManifestArtifactName, ct)
+                    .ConfigureAwait(false);
+                if (explicitArtifact is not null)
+                {
+                    artifactsToSearch.Add(explicitArtifact);
+                }
+            }
+            else if (pkg.Installers.Count > 0)
+            {
+                foreach (string artifactName in pkg.Installers.Select(i => i.ArtifactName).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    AdoArtifactDescriptor? artifact = await GetArtifactCachedAsync(org, pkg.Project, build.Id, artifactName, ct)
+                        .ConfigureAwait(false);
+                    if (artifact is not null)
+                    {
+                        artifactsToSearch.Add(artifact);
+                    }
+                }
+            }
+            else
+            {
+                IReadOnlyList<AdoArtifactDescriptor> all = await ListAllArtifactsCachedAsync(org, pkg.Project, build.Id, ct)
+                    .ConfigureAwait(false);
+                artifactsToSearch.AddRange(all);
+            }
+
+            string pattern = pkg.ArtifactYamlPath.Replace('\\', '/').TrimStart('/');
+            if (pattern.StartsWith("**/", StringComparison.Ordinal))
+            {
+                pattern = pattern[3..];
+            }
+            string folderPrefix = pattern.TrimEnd('/') + "/";
+
+            foreach (AdoArtifactDescriptor artifact in artifactsToSearch)
+            {
+                IReadOnlyList<AdoArtifactFileEntry> files = await ListArtifactFilesCachedAsync(org, pkg.Project, build.Id, artifact, ct)
+                    .ConfigureAwait(false);
+
+                List<AdoArtifactFileEntry> matchedFiles = files
+                    .Where(f => WinGetYamlManifestLoader.IsSupportedManifestFile(f.Path))
+                    .Where(f =>
+                    {
+                        string rel = f.Path.TrimStart('/');
+                        return string.Equals(rel, pattern, StringComparison.OrdinalIgnoreCase)
+                            || rel.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase)
+                            || FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(f.Path))
+                            || FileSystemName.MatchesSimpleExpression(pattern, rel);
+                    })
+                    .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (matchedFiles.Count == 0)
                 {
                     continue;
                 }
 
-                IReadOnlyList<AdoArtifactFileEntry> files = await adoClient.ListArtifactFilesAsync(org, pkg.Project, build.Id, artifact, ct).ConfigureAwait(false);
-                string pattern = pkg.ArtifactYamlPath.Replace('\\', '/').TrimStart('/');
-                if (pattern.StartsWith("**/", StringComparison.Ordinal))
-                {
-                    pattern = pattern[3..];
-                }
+                List<(string FileName, string Content)> loaded = await ReadArtifactTextFilesAsync(
+                    org,
+                    pkg.Project,
+                    build.Id,
+                    artifact,
+                    matchedFiles,
+                    ct).ConfigureAwait(false);
 
-                AdoArtifactFileEntry? yamlFile = files.FirstOrDefault(f =>
-                    string.Equals(f.Path.TrimStart('/'), pattern, StringComparison.OrdinalIgnoreCase)
-                    || FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(f.Path))
-                    || FileSystemName.MatchesSimpleExpression(pattern, f.Path.TrimStart('/')));
-
-                if (yamlFile is null)
-                {
-                    continue;
-                }
-
-                await using AdoFileStreamResult stream = await adoClient.OpenArtifactFileStreamAsync(org, pkg.Project, build.Id, artifact, yamlFile, ct).ConfigureAwait(false);
-                using var reader = new StreamReader(stream.Stream);
-                string text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-                return WinGetYamlManifestLoader.ParseYaml(text);
+                return WinGetYamlManifestLoader.ParseManifestFiles(loaded);
             }
 
             return new ParsedWinGetYamlManifest();
         }, cancellationToken).ConfigureAwait(false);
     }
+
+    private async Task<List<(string FileName, string Content)>> ReadArtifactTextFilesAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        AdoArtifactDescriptor artifact,
+        IReadOnlyList<AdoArtifactFileEntry> files,
+        CancellationToken cancellationToken)
+    {
+        List<(string FileName, string Content)> loaded = new(files.Count);
+        foreach (AdoArtifactFileEntry file in files)
+        {
+            await using AdoFileStreamResult stream = await adoClient
+                .OpenArtifactFileStreamAsync(org, project, buildId, artifact, file, cancellationToken)
+                .ConfigureAwait(false);
+            using var reader = new StreamReader(stream.Stream);
+            string text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            loaded.Add((file.Path, text));
+        }
+        return loaded;
+    }
+
+    private async Task<AdoArtifactDescriptor?> GetArtifactCachedAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        string artifactName,
+        CancellationToken cancellationToken)
+    {
+        string artifactKey = $"artifact|{org.OrganizationUrl}|{project}|{buildId}|{artifactName}";
+        AdoArtifactDescriptor result = await metadataCache.GetOrCreateArtifactMetadataAsync(
+            artifactKey,
+            async ct => await adoClient.GetArtifactAsync(org, project, buildId, artifactName, ct).ConfigureAwait(false)
+                ?? new AdoArtifactDescriptor(string.Empty, null, null, null),
+            cancellationToken).ConfigureAwait(false);
+
+        return string.IsNullOrEmpty(result.Name) ? null : result;
+    }
+
+    private async Task<IReadOnlyList<AdoArtifactDescriptor>> ListAllArtifactsCachedAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken)
+    {
+        string key = $"artifacts-all|{org.OrganizationUrl}|{project}|{buildId}";
+        return await metadataCache.GetOrCreateArtifactMetadataAsync(
+            key,
+            async ct => (await adoClient.ListArtifactsAsync(org, project, buildId, ct).ConfigureAwait(false)).ToArray(),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesCachedAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        AdoArtifactDescriptor artifact,
+        CancellationToken cancellationToken)
+    {
+        string filesKey = $"files|{org.OrganizationUrl}|{project}|{buildId}|{artifact.Name}";
+        return metadataCache.GetOrListArtifactFilesAsync(
+            filesKey,
+            ct => adoClient.ListArtifactFilesAsync(org, project, buildId, artifact, ct),
+            cancellationToken);
+    }
+
+    private static AdoArtifactFileEntry? MatchSingleFile(
+        IReadOnlyList<AdoArtifactFileEntry> files,
+        string? filePath,
+        string? filePattern)
+    {
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            string targetPath = filePath.Replace('\\', '/');
+            if (!targetPath.StartsWith('/'))
+            {
+                targetPath = "/" + targetPath;
+            }
+
+            return files.FirstOrDefault(f => string.Equals(f.Path, targetPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(filePattern))
+        {
+            string pattern = filePattern.Replace('\\', '/').TrimStart('/');
+            if (pattern.StartsWith("**/", StringComparison.Ordinal))
+            {
+                pattern = pattern[3..];
+            }
+
+            return files.FirstOrDefault(f =>
+                FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(f.Path))
+                || FileSystemName.MatchesSimpleExpression(pattern, f.Path.TrimStart('/')));
+        }
+
+        return null;
+    }
+
+    private static InspectedArtifactMetadata BuildMetadataFromYaml(
+        YamlInstallerTemplate yaml,
+        long? sizeBytes,
+        string? packageVersion)
+        => new()
+        {
+            InstallerSha256 = yaml.InstallerSha256!.ToLowerInvariant(),
+            SizeBytes = sizeBytes ?? 0,
+            InstallerType = yaml.InstallerType,
+            Architecture = yaml.Architecture,
+            PackageVersion = packageVersion,
+            MinimumOSVersion = yaml.MinimumOSVersion,
+            PackageFamilyName = yaml.PackageFamilyName,
+            SignatureSha256 = yaml.SignatureSha256?.ToLowerInvariant(),
+            ProductCode = yaml.ProductCode,
+            UpgradeCode = yaml.AppsAndFeaturesEntries?.Select(e => e.UpgradeCode).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u)),
+            Capabilities = yaml.Capabilities,
+            RestrictedCapabilities = yaml.RestrictedCapabilities,
+            AppsAndFeaturesEntries = yaml.AppsAndFeaturesEntries,
+            NestedInstallerType = yaml.NestedInstallerType,
+            NestedInstallerFiles = yaml.NestedInstallerFiles,
+        };
+
+    private static bool IsValidSha256(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+            && value.Length == 64
+            && value.All(Uri.IsHexDigit);
 
     private static ParsedWinGetYamlManifest? LoadLocalYamlIfConfigured(PackageMappingConfig pkg)
         => string.IsNullOrWhiteSpace(pkg.YamlManifestPath)
@@ -666,15 +1212,15 @@ internal sealed class CatalogService(
     private static YamlInstallerTemplate? MatchYamlInstaller(
         ParsedWinGetYamlManifest? yaml,
         InstallerMappingConfig mapping,
-        InspectedArtifactMetadata inspected)
+        InspectedArtifactMetadata? inspected)
     {
         if (yaml?.Installers is not { Count: > 0 })
         {
             return null;
         }
 
-        string targetArch = mapping.Architecture ?? inspected.Architecture ?? string.Empty;
-        string targetType = mapping.InstallerType ?? inspected.InstallerType ?? string.Empty;
+        string targetArch = mapping.Architecture ?? inspected?.Architecture ?? string.Empty;
+        string targetType = mapping.InstallerType ?? inspected?.InstallerType ?? string.Empty;
 
         return yaml.Installers.FirstOrDefault(y =>
             (string.IsNullOrEmpty(targetArch) || string.Equals(y.Architecture, targetArch, StringComparison.OrdinalIgnoreCase))
@@ -832,6 +1378,9 @@ internal sealed class CatalogService(
         _ => "exe",
     };
 
+    private static string BuildBuildsCacheKey(AdoOrgContext org, PackageMappingConfig pkg, int top)
+        => $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
+
     private static string BuildInspectionCacheKey(AdoOrgContext org, PackageMappingConfig pkg, int buildId, InstallerMappingConfig mapping)
     {
         string target = !string.IsNullOrWhiteSpace(mapping.FolderPath)
@@ -856,11 +1405,17 @@ internal sealed class CatalogService(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+    private sealed record CatalogPackageEntry(
+        PackageMappingConfig Package,
+        IReadOnlyDictionary<int, ParsedWinGetYamlManifest>? PreloadedBuildManifests,
+        string? PreferredInstallerArtifactName);
+
     private sealed record ResolvedInstallerTarget(
         InstallerMappingConfig Mapping,
         AdoArtifactDescriptor Artifact,
         List<AdoArtifactFileEntry> Files,
-        bool IsFolderZip);
+        bool IsFolderZip,
+        YamlInstallerTemplate? YamlOverride);
 
     private sealed record ResolvedInstallerEntry(
         InstallerMappingConfig Mapping,

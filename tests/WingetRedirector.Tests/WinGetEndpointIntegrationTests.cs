@@ -46,6 +46,7 @@ public sealed class WinGetEndpointIntegrationTests
                 {
                     opts.SourceIdentifier = "Test.Redirector";
                     opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
                     opts.Packages =
                     [
                         new PackageMappingConfig
@@ -214,6 +215,7 @@ public sealed class WinGetEndpointIntegrationTests
                 {
                     opts.SourceIdentifier = "Test.YamlCache";
                     opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
                     opts.Packages =
                     [
                         new PackageMappingConfig
@@ -290,6 +292,251 @@ public sealed class WinGetEndpointIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task MultiFileArtifactManifest_DrivesInstallersTrustsHashAndFiltersExternalUrls()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);
+        string expectedSha = Convert.ToHexStringLower(SHA256.HashData(exeBytes));
+
+        byte[] versionYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.Multi
+            PackageVersion: 9.8.7
+            DefaultLocale: en-US
+            ManifestType: version
+            ManifestVersion: 1.9.0
+            """);
+        byte[] localeYaml = Encoding.UTF8.GetBytes("""
+            PackageIdentifier: Contoso.Multi
+            PackageVersion: 9.8.7
+            PackageLocale: en-US
+            Publisher: Contoso MultiPub
+            PackageName: Contoso Multi App
+            License: MIT
+            ShortDescription: Multi-file manifest from build artifact
+            Tags:
+              - multi-yaml
+            ManifestType: defaultLocale
+            ManifestVersion: 1.9.0
+            """);
+        byte[] installerYaml = Encoding.UTF8.GetBytes($$"""
+            PackageIdentifier: Contoso.Multi
+            PackageVersion: 9.8.7
+            InstallerType: exe
+            Installers:
+              - Architecture: x64
+                InstallerUrl: https://ci.example.invalid/MySetup_x64.exe
+                InstallerSha256: {{expectedSha}}
+                InstallerSwitches:
+                  Silent: /quiet
+              - Architecture: arm64
+                InstallerUrl: https://external.example.invalid/not-in-build.exe
+                InstallerSha256: {{expectedSha}}
+            ManifestType: installer
+            ManifestVersion: 1.9.0
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(301, "2026.12.9.3",
+            ("manifests", "/winget/Contoso.Multi.yaml", versionYaml),
+            ("manifests", "/winget/Contoso.Multi.locale.en-US.yaml", localeYaml),
+            ("manifests", "/winget/Contoso.Multi.installer.yaml", installerYaml),
+            ("drop", "/bin/MySetup_x64.exe", exeBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-multi-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.MultiManifest";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.Multi",
+                            Project = "SampleProject",
+                            DefinitionId = 888,
+                            VersionSource = VersionSourceMode.PackageMetadata,
+                            ManifestArtifactName = "manifests",
+                            ArtifactYamlPath = "/winget",
+                            TrustManifestHashes = true,
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // Search picks up PackageName, Publisher, Tag, and Version from the artifact YAML.
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
+            {
+                Query = new SearchRequestMatchDto { KeyWord = "multi-yaml", MatchType = "Substring" },
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(searchResult);
+            ManifestSearchResponseItemDto item = Assert.Single(searchResult!.Data);
+            Assert.Equal("Contoso Multi App", item.PackageName);
+            Assert.Equal("Contoso MultiPub", item.Publisher);
+            Assert.Equal("9.8.7", item.Versions[0].PackageVersion);
+
+            int streamsAfterSearch = fakeAdo.OpenStreamCount;
+
+            // Manifest lookup trusts InstallerSha256 (0 installer binary downloads) and skips external unmatched URL (ado_only).
+            ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Multi?Version=9.8.7", ct);
+            Assert.NotNull(manifest?.Data);
+            Assert.Equal(streamsAfterSearch, fakeAdo.OpenStreamCount);
+
+            InstallerDto installer = Assert.Single(manifest!.Data!.Versions[0].Installers);
+            Assert.Equal("x64", installer.Architecture);
+            Assert.Equal(expectedSha, installer.InstallerSha256);
+            Assert.Equal("/quiet", installer.InstallerSwitches?.Silent);
+
+            // Actual artifact download streams the real exe from ADO.
+            byte[] downloaded = await client.GetByteArrayAsync(installer.InstallerUrl, ct);
+            Assert.Equal(expectedSha, Convert.ToHexStringLower(SHA256.HashData(downloaded)));
+            Assert.Equal(streamsAfterSearch + 1, fakeAdo.OpenStreamCount);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PipelineSources_AutoDiscoversYamlAndJsonPackagesAndRehashesWhenUntrusted()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);
+        string realSha = Convert.ToHexStringLower(SHA256.HashData(exeBytes));
+        string wrongSha = new('0', 64);
+
+        byte[] yamlManifest = Encoding.UTF8.GetBytes($$"""
+            PackageIdentifier: Contoso.AutoYaml
+            PackageVersion: 1.0.1
+            PackageLocale: en-US
+            Publisher: Contoso Auto
+            PackageName: Auto YAML App
+            License: MIT
+            ShortDescription: Discovered from pipeline manifests
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: portable
+                InstallerUrl: bin/AutoTool.exe
+                InstallerSha256: {{wrongSha}}
+            """);
+
+        byte[] jsonManifest = Encoding.UTF8.GetBytes($$"""
+            {
+              "PackageIdentifier": "Contoso.AutoJson",
+              "Versions": [
+                {
+                  "PackageVersion": "2.0.0",
+                  "DefaultLocale": {
+                    "PackageLocale": "en-US",
+                    "Publisher": "Contoso Auto",
+                    "PackageName": "Auto JSON App",
+                    "License": "MIT",
+                    "ShortDescription": "Discovered REST JSON manifest"
+                  },
+                  "Installers": [
+                    {
+                      "InstallerSha256": "{{realSha}}",
+                      "InstallerUrl": "https://ignored.local/AutoJson.exe",
+                      "Architecture": "x64",
+                      "InstallerType": "exe"
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuild(401, "2026.12.9.4",
+            ("manifests", "/winget/Contoso.AutoYaml/manifest.yaml", yamlManifest),
+            ("manifests", "/winget/Contoso.AutoJson/manifest.json", jsonManifest),
+            ("drop", "/bin/AutoTool.exe", exeBytes),
+            ("drop", "/bin/AutoJson.exe", exeBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-autodiscover-cache-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.PipelineDiscovery";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages = [];
+                    opts.PipelineSources =
+                    [
+                        new PipelineSourceConfig
+                        {
+                            Project = "SampleProject",
+                            DefinitionId = 999,
+                            ManifestArtifactName = "manifests",
+                            ManifestRootPath = "/winget",
+                            InstallerArtifactName = "drop",
+                            TrustManifestHashes = false,
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
+            {
+                FetchAllManifests = true,
+            }, ct);
+            Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+            ManifestSearchResultDto? searchResult = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(searchResult);
+            Assert.Equal(2, searchResult!.Data.Count);
+
+            // TrustManifestHashes = false forces real binary hashing instead of trusting wrongSha.
+            ManifestSingleResponseDto? yamlPkgManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.AutoYaml", ct);
+            Assert.NotNull(yamlPkgManifest?.Data);
+            Assert.Equal(realSha, yamlPkgManifest!.Data!.Versions[0].Installers[0].InstallerSha256);
+
+            ManifestSingleResponseDto? jsonPkgManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.AutoJson", ct);
+            Assert.NotNull(jsonPkgManifest?.Data);
+            Assert.Equal("Auto JSON App", jsonPkgManifest!.Data!.Versions[0].DefaultLocale.PackageName);
+            Assert.Equal(realSha, jsonPkgManifest.Data.Versions[0].Installers[0].InstallerSha256);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
     private sealed class FakeAdoArtifactClient : IAdoArtifactClient
     {
         private readonly List<(AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
@@ -323,6 +570,26 @@ public sealed class WinGetEndpointIntegrationTests
             }
 
             return Task.FromResult<AdoArtifactDescriptor?>(new AdoArtifactDescriptor(artifactName, "PipelineArtifact", "fake-file-id", null));
+        }
+
+        public Task<IReadOnlyList<AdoArtifactDescriptor>> ListArtifactsAsync(
+            AdoOrgContext org,
+            string project,
+            int buildId,
+            CancellationToken cancellationToken = default)
+        {
+            var entry = _builds.FirstOrDefault(b => b.Build.Id == buildId);
+            if (entry.Build is null)
+            {
+                return Task.FromResult<IReadOnlyList<AdoArtifactDescriptor>>([]);
+            }
+
+            IReadOnlyList<AdoArtifactDescriptor> artifacts = entry.Files
+                .Select(f => f.ArtifactName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(name => new AdoArtifactDescriptor(name, "PipelineArtifact", "fake-file-id", null))
+                .ToList();
+            return Task.FromResult(artifacts);
         }
 
         public Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesAsync(

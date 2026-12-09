@@ -44,6 +44,12 @@ public interface IAdoArtifactClient
         string artifactName,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<AdoArtifactDescriptor>> ListArtifactsAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesAsync(
         AdoOrgContext org,
         string project,

@@ -22,4 +22,6 @@ public sealed class RedirectorOptions
         "metadata-cache.json");
 
     public List<PackageMappingConfig> Packages { get; set; } = [];
+
+    public List<PipelineSourceConfig> PipelineSources { get; set; } = [];
 }

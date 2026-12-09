@@ -1,3 +1,4 @@
+using System.Text.Json;
 using YamlDotNet.Serialization;
 using WingetRedirector.Core.Models;
 
@@ -24,6 +25,9 @@ public sealed class ParsedWinGetYamlManifest
 
 public sealed class YamlInstallerTemplate
 {
+    public string? InstallerUrl { get; init; }
+    public string? InstallerSha256 { get; init; }
+    public string? SignatureSha256 { get; init; }
     public string? Architecture { get; init; }
     public string? InstallerType { get; init; }
     public string? NestedInstallerType { get; init; }
@@ -61,24 +65,117 @@ public static class WinGetYamlManifestLoader
     {
         if (Directory.Exists(path))
         {
-            string[] files = Directory.GetFiles(path, "*.yaml", SearchOption.TopDirectoryOnly)
-                .Concat(Directory.GetFiles(path, "*.yml", SearchOption.TopDirectoryOnly))
+            List<(string FileName, string Content)> files = Directory.GetFiles(path, "*.*", SearchOption.TopDirectoryOnly)
+                .Where(IsSupportedManifestFile)
                 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+                .Select(p => (p, File.ReadAllText(p)))
+                .ToList();
 
-            return ParseDocuments(files.Select(File.ReadAllText));
+            return ParseManifestFiles(files);
         }
 
         if (File.Exists(path))
         {
-            return ParseDocuments([File.ReadAllText(path)]);
+            return ParseManifestFiles([(path, File.ReadAllText(path))]);
         }
 
-        throw new FileNotFoundException($"WinGet YAML manifest path '{path}' was not found.", path);
+        throw new FileNotFoundException($"WinGet manifest path '{path}' was not found.", path);
+    }
+
+    public static bool IsSupportedManifestFile(string path)
+    {
+        string ext = Path.GetExtension(path);
+        return ext.Equals(".yaml", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".yml", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".json", StringComparison.OrdinalIgnoreCase);
     }
 
     public static ParsedWinGetYamlManifest ParseYaml(string yamlContent)
         => ParseDocuments([yamlContent]);
+
+    public static ParsedWinGetYamlManifest ParseManifestFiles(IEnumerable<(string FileName, string Content)> files)
+    {
+        List<RawWinGetYaml> docs = [];
+        List<ParsedWinGetYamlManifest> jsonManifests = [];
+
+        foreach ((string fileName, string content) in files)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                continue;
+            }
+
+            if (Path.GetExtension(fileName).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                ParsedWinGetYamlManifest? jsonParsed = TryParseJson(content);
+                if (jsonParsed is not null)
+                {
+                    jsonManifests.Add(jsonParsed);
+                }
+            }
+            else
+            {
+                RawWinGetYaml? parsed = Deserializer.Deserialize<RawWinGetYaml>(content);
+                if (parsed is not null)
+                {
+                    docs.Add(parsed);
+                }
+            }
+        }
+
+        if (docs.Count == 0 && jsonManifests.Count > 0)
+        {
+            return jsonManifests[0];
+        }
+
+        return BuildFromRawDocuments(docs);
+    }
+
+    public static IReadOnlyList<ParsedWinGetYamlManifest> ParseManifestFilesGroupedByPackage(
+        IEnumerable<(string FileName, string Content)> files)
+    {
+        Dictionary<string, List<RawWinGetYaml>> yamlByPkg = new(StringComparer.OrdinalIgnoreCase);
+        List<ParsedWinGetYamlManifest> results = [];
+
+        foreach ((string fileName, string content) in files)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                continue;
+            }
+
+            if (Path.GetExtension(fileName).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                ParsedWinGetYamlManifest? jsonParsed = TryParseJson(content);
+                if (jsonParsed is not null && !string.IsNullOrWhiteSpace(jsonParsed.PackageIdentifier))
+                {
+                    results.Add(jsonParsed);
+                }
+                continue;
+            }
+
+            RawWinGetYaml? parsed = Deserializer.Deserialize<RawWinGetYaml>(content);
+            if (parsed is null || string.IsNullOrWhiteSpace(parsed.PackageIdentifier))
+            {
+                continue;
+            }
+
+            if (!yamlByPkg.TryGetValue(parsed.PackageIdentifier, out List<RawWinGetYaml>? list))
+            {
+                list = [];
+                yamlByPkg[parsed.PackageIdentifier] = list;
+            }
+
+            list.Add(parsed);
+        }
+
+        foreach (List<RawWinGetYaml> group in yamlByPkg.Values)
+        {
+            results.Add(BuildFromRawDocuments(group));
+        }
+
+        return results;
+    }
 
     public static ParsedWinGetYamlManifest ParseDocuments(IEnumerable<string> yamlDocuments)
     {
@@ -96,6 +193,82 @@ public static class WinGetYamlManifestLoader
                 docs.Add(parsed);
             }
         }
+
+        return BuildFromRawDocuments(docs);
+    }
+
+    private static ParsedWinGetYamlManifest? TryParseJson(string jsonContent)
+    {
+        using JsonDocument doc = JsonDocument.Parse(jsonContent);
+        PackageManifestDto? packageManifest = null;
+        if (doc.RootElement.TryGetProperty("Data", out _))
+        {
+            ManifestSingleResponseDto? single = JsonSerializer.Deserialize<ManifestSingleResponseDto>(jsonContent);
+            packageManifest = single?.Data;
+        }
+        else
+        {
+            packageManifest = JsonSerializer.Deserialize<PackageManifestDto>(jsonContent);
+        }
+
+        if (packageManifest is null || packageManifest.Versions.Count == 0)
+        {
+            return null;
+        }
+
+        PackageVersionDto ver = packageManifest.Versions[0];
+        return new ParsedWinGetYamlManifest
+        {
+            PackageIdentifier = packageManifest.PackageIdentifier,
+            PackageVersion = ver.PackageVersion,
+            PackageLocale = ver.DefaultLocale.PackageLocale,
+            Publisher = ver.DefaultLocale.Publisher,
+            PublisherUrl = ver.DefaultLocale.PublisherUrl,
+            PackageName = ver.DefaultLocale.PackageName,
+            PackageUrl = ver.DefaultLocale.PackageUrl,
+            License = ver.DefaultLocale.License,
+            LicenseUrl = ver.DefaultLocale.LicenseUrl,
+            ShortDescription = ver.DefaultLocale.ShortDescription,
+            Description = ver.DefaultLocale.Description,
+            Moniker = ver.DefaultLocale.Moniker,
+            Tags = ver.DefaultLocale.Tags?.ToList(),
+            Locales = ver.Locales?.ToList() ?? [],
+            Installers = ver.Installers.Select(i => new YamlInstallerTemplate
+            {
+                InstallerUrl = i.InstallerUrl,
+                InstallerSha256 = i.InstallerSha256,
+                SignatureSha256 = i.SignatureSha256,
+                Architecture = i.Architecture,
+                InstallerType = i.InstallerType,
+                NestedInstallerType = i.NestedInstallerType,
+                NestedInstallerFiles = i.NestedInstallerFiles?.ToList(),
+                Scope = i.Scope,
+                InstallerLocale = i.InstallerLocale,
+                Platform = i.Platform?.ToList(),
+                MinimumOSVersion = i.MinimumOSVersion,
+                InstallModes = i.InstallModes?.ToList(),
+                InstallerSwitches = i.InstallerSwitches,
+                InstallerSuccessCodes = i.InstallerSuccessCodes?.ToList(),
+                ExpectedReturnCodes = i.ExpectedReturnCodes?.ToList(),
+                UpgradeBehavior = i.UpgradeBehavior,
+                RepairBehavior = i.RepairBehavior,
+                ElevationRequirement = i.ElevationRequirement,
+                Commands = i.Commands?.ToList(),
+                Protocols = i.Protocols?.ToList(),
+                FileExtensions = i.FileExtensions?.ToList(),
+                PackageFamilyName = i.PackageFamilyName,
+                ProductCode = i.ProductCode,
+                Capabilities = i.Capabilities?.ToList(),
+                RestrictedCapabilities = i.RestrictedCapabilities?.ToList(),
+                AppsAndFeaturesEntries = i.AppsAndFeaturesEntries?.ToList(),
+                Dependencies = i.Dependencies,
+                ArchiveBinariesDependOnPath = i.ArchiveBinariesDependOnPath,
+            }).ToList(),
+        };
+    }
+
+    private static ParsedWinGetYamlManifest BuildFromRawDocuments(List<RawWinGetYaml> docs)
+    {
 
         string? packageIdentifier = FirstNonEmpty(docs.Select(d => d.PackageIdentifier));
         string? packageVersion = FirstNonEmpty(docs.Select(d => d.PackageVersion));
@@ -144,6 +317,9 @@ public static class WinGetYamlManifestLoader
             {
                 installers.Add(new YamlInstallerTemplate
                 {
+                    InstallerUrl = raw.InstallerUrl,
+                    InstallerSha256 = raw.InstallerSha256,
+                    SignatureSha256 = raw.SignatureSha256,
                     Architecture = raw.Architecture,
                     InstallerType = raw.InstallerType ?? doc.InstallerType,
                     NestedInstallerType = raw.NestedInstallerType ?? doc.NestedInstallerType,
@@ -217,6 +393,9 @@ public static class WinGetYamlManifestLoader
 
     private class RawWinGetInstaller
     {
+        public string? InstallerUrl { get; set; }
+        public string? InstallerSha256 { get; set; }
+        public string? SignatureSha256 { get; set; }
         public string? Architecture { get; set; }
         public string? InstallerType { get; set; }
         public string? NestedInstallerType { get; set; }

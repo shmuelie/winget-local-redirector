@@ -60,4 +60,70 @@ public sealed class WinGetYamlManifestLoaderTests
         Assert.Equal("x64", parsed.Installers[0].Architecture);
         Assert.Equal("contoso", parsed.Installers[0].NestedInstallerFiles![0].PortableCommandAlias);
     }
+
+    [Fact]
+    public void ParseManifestFilesGroupedByPackage_SupportsMixedYamlAndRestJson()
+    {
+        string yaml = """
+            PackageIdentifier: Contoso.YamlPkg
+            PackageVersion: 1.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: YAML Package
+            License: MIT
+            ShortDescription: YAML package
+            ManifestType: singleton
+            ManifestVersion: 1.9.0
+            Installers:
+              - Architecture: x64
+                InstallerType: msi
+                InstallerUrl: https://ci.example/App_x64.msi
+                InstallerSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            """;
+
+        string json = """
+            {
+              "Data": {
+                "PackageIdentifier": "Contoso.JsonPkg",
+                "Versions": [
+                  {
+                    "PackageVersion": "2.1.0",
+                    "DefaultLocale": {
+                      "PackageLocale": "en-US",
+                      "Publisher": "Contoso",
+                      "PackageName": "JSON Package",
+                      "License": "MIT",
+                      "ShortDescription": "REST JSON package"
+                    },
+                    "Installers": [
+                      {
+                        "InstallerSha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                        "InstallerUrl": "drop/App_arm64.exe",
+                        "Architecture": "arm64",
+                        "InstallerType": "exe"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+            """;
+
+        IReadOnlyList<ParsedWinGetYamlManifest> grouped = WinGetYamlManifestLoader.ParseManifestFilesGroupedByPackage(
+        [
+            ("Contoso.YamlPkg.yaml", yaml),
+            ("Contoso.JsonPkg.json", json),
+        ]);
+
+        Assert.Equal(2, grouped.Count);
+        ParsedWinGetYamlManifest yamlPkg = Assert.Single(grouped, m => m.PackageIdentifier == "Contoso.YamlPkg");
+        Assert.Equal("1.0.0", yamlPkg.PackageVersion);
+        Assert.Equal("https://ci.example/App_x64.msi", yamlPkg.Installers[0].InstallerUrl);
+        Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", yamlPkg.Installers[0].InstallerSha256);
+
+        ParsedWinGetYamlManifest jsonPkg = Assert.Single(grouped, m => m.PackageIdentifier == "Contoso.JsonPkg");
+        Assert.Equal("2.1.0", jsonPkg.PackageVersion);
+        Assert.Equal("JSON Package", jsonPkg.PackageName);
+        Assert.Equal("drop/App_arm64.exe", jsonPkg.Installers[0].InstallerUrl);
+    }
 }

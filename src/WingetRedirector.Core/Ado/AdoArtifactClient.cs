@@ -71,6 +71,28 @@ internal sealed class AdoArtifactClient(
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<AdoArtifactDescriptor>> ListArtifactsAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken = default)
+    {
+        return await ExecuteWithRefreshAsync(org, async (client, ct) =>
+        {
+            List<BuildArtifact> artifacts = await client.GetArtifactsAsync(project, buildId, cancellationToken: ct)
+                .ConfigureAwait(false);
+
+            return artifacts
+                .Where(a => !string.Equals(a.Resource?.Type, "SymbolRequest", StringComparison.OrdinalIgnoreCase))
+                .Select(a => new AdoArtifactDescriptor(
+                    a.Name,
+                    a.Resource?.Type,
+                    a.Resource?.Data,
+                    a.Resource?.DownloadUrl))
+                .ToList();
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesAsync(
         AdoOrgContext org,
         string project,

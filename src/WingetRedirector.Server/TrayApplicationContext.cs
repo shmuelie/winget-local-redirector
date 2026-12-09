@@ -63,7 +63,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        _statusItem.Text = $"https://localhost:{opts.Port} | {opts.Packages.Count} pkg(s) | {cache.InspectedEntryCount} cached";
+        _statusItem.Text = $"https://localhost:{opts.Port} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
     }
 
     private void CopyWinGetSourceAddCommand()

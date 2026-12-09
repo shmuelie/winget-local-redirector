@@ -53,7 +53,11 @@ public sealed class PackageMappingConfig
 
     public string? YamlManifestPath { get; set; }
 
+    public string? ManifestArtifactName { get; set; }
+
     public string? ArtifactYamlPath { get; set; }
+
+    public bool TrustManifestHashes { get; set; } = true;
 
     public List<InstallerMappingConfig> Installers { get; set; } = [];
 }

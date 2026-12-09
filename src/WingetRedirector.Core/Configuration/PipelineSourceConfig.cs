@@ -1,0 +1,30 @@
+namespace WingetRedirector.Core.Configuration;
+
+public sealed class PipelineSourceConfig
+{
+    public string? Organization { get; set; }
+
+    public string? TenantId { get; set; }
+
+    public required string Project { get; set; }
+
+    public int DefinitionId { get; set; }
+
+    public string? Branch { get; set; }
+
+    public string? Channel { get; set; }
+
+    public int? BuildsCount { get; set; }
+
+    public required string ManifestArtifactName { get; set; }
+
+    public string ManifestRootPath { get; set; } = "/";
+
+    public string? InstallerArtifactName { get; set; }
+
+    public VersionSourceMode VersionSource { get; set; } = VersionSourceMode.PackageMetadata;
+
+    public string? VersionRegex { get; set; }
+
+    public bool TrustManifestHashes { get; set; } = true;
+}
