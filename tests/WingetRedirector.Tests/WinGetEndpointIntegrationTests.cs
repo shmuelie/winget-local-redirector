@@ -38,6 +38,34 @@ public sealed class WinGetEndpointIntegrationTests
             "https://localhost:50443",
         ]);
         Assert.Equal(["--urls", "https://localhost:50443"], filtered);
+
+        IReadOnlyList<string> serverTrayArgs = Program.BuildDetachedTrayArguments(
+            @"Local\ReadyEvt",
+            ["--urls", "https://localhost:50443"]);
+        Assert.Equal(["--tray", "--startup-event", @"Local\ReadyEvt", "--urls", "https://localhost:50443"], serverTrayArgs);
+
+        string cmdLine = WingetRedirector.Core.DetachedProcessLauncher.BuildCommandLine(
+            @"C:\Program Files\My App\WingetRedirector.Server.exe",
+            ["--tray", @"a b\"]);
+        Assert.Equal(@"""C:\Program Files\My App\WingetRedirector.Server.exe"" --tray ""a b\\""", cmdLine);
+
+        IReadOnlyList<string> launcherArgs = WingetRedirector.Tray.Program.BuildTrayArguments(
+            ["--tray", "--urls", "https://localhost:50443"]);
+        Assert.Equal(["--tray", "--urls", "https://localhost:50443"], launcherArgs);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wlr-tray-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            Assert.Null(WingetRedirector.Tray.Program.ResolveServerExecutablePath(tempDir));
+            string dummyServer = Path.Combine(tempDir, "WingetRedirector.Server.exe");
+            File.WriteAllText(dummyServer, string.Empty);
+            Assert.Equal(dummyServer, WingetRedirector.Tray.Program.ResolveServerExecutablePath(tempDir));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     [Fact]

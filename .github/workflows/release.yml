@@ -99,15 +99,26 @@ jobs:
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          dotnet publish src/WingetRedirector.Tray/WingetRedirector.Tray.csproj `
+            -c Release `
+            -r $rid `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:PublishTrimmed=true `
+            -o $outDir
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           if ($rid -eq 'win-x64') {
             $exe = Join-Path $outDir 'WingetRedirector.Server.exe'
             $reported = $null
             for ($attempt = 1; $attempt -le 3; $attempt++) {
               Start-Sleep -Seconds 2
-              $reported = (& $exe --version | Out-String).Trim()
+              $reported = (& $exe --version)
               if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($reported)) { break }
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $reported = $reported.Trim()
             Write-Host "Smoke check --version output: $reported"
             if (-not $reported.StartsWith($version)) {
               throw "Published exe version '$reported' does not start with '$version'."

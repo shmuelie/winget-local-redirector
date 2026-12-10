@@ -38,14 +38,12 @@ public static class Program
     {
         if (HasFlag(args, "--version"))
         {
-            _ = TryAttachConsole(allowAlloc: false);
             Console.WriteLine(AppVersion);
             return 0;
         }
 
         if (HasFlag(args, "--help") || HasFlag(args, "-h") || HasFlag(args, "-?"))
         {
-            _ = TryAttachConsole(allowAlloc: false);
             PrintHelp();
             return 0;
         }
@@ -59,7 +57,6 @@ public static class Program
 
         if (consoleMode)
         {
-            _ = TryAttachConsole(allowAlloc: true);
             try
             {
                 WebApplication app = BuildWebApplication(filteredArgs, useTrayParentWindow: false);
@@ -74,9 +71,16 @@ public static class Program
             }
         }
 
-        if (!trayWorkerMode && !noDetach && TryAttachConsole(allowAlloc: false))
+        if (!trayWorkerMode && !noDetach)
         {
             return LaunchDetachedTrayFromConsole(filteredArgs);
+        }
+
+        if (trayWorkerMode)
+        {
+            Console.SetIn(TextReader.Null);
+            Console.SetOut(TextWriter.Null);
+            Console.SetError(TextWriter.Null);
         }
 
         ApplicationConfiguration.Initialize();
@@ -100,7 +104,7 @@ public static class Program
         WebApplication? trayApp = null;
         try
         {
-            trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
+            trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true, suppressConsoleLogging: trayWorkerMode);
             TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
 
             trayApp.StartAsync().GetAwaiter().GetResult();
@@ -181,34 +185,16 @@ public static class Program
         string startupEventName = $"Local\\WingetLocalRedirector.Ready.{Guid.NewGuid():N}";
         using var readyEvent = new EventWaitHandle(initialState: false, EventResetMode.ManualReset, startupEventName);
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = exePath,
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        };
-        startInfo.ArgumentList.Add("--tray");
-        startInfo.ArgumentList.Add(StartupEventArg);
-        startInfo.ArgumentList.Add(startupEventName);
-        foreach (string arg in filteredArgs)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
+        string[] childArgs = [.. BuildDetachedTrayArguments(startupEventName, filteredArgs)];
+        using DetachedProcess child = DetachedProcessLauncher.StartNoWindow(exePath, childArgs);
 
-        using Process? child = Process.Start(startInfo);
-        if (child is null)
-        {
-            Console.Error.WriteLine("Failed to start background tray process.");
-            return 1;
-        }
-
-        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
         while (!readyEvent.WaitOne(100))
         {
-            if (child.HasExited)
+            if (child.HasExited(out int exitCode))
             {
-                Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {child.ExitCode}). See log: {DefaultLogFilePath}");
-                return child.ExitCode == 0 ? 1 : child.ExitCode;
+                Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {exitCode}). See log: {DefaultLogFilePath}");
+                return exitCode == 0 ? 1 : exitCode;
             }
 
             if (DateTime.UtcNow >= deadline)
@@ -218,13 +204,13 @@ public static class Program
             }
         }
 
-        if (child.HasExited && child.ExitCode != 0)
+        if (child.HasExited(out int postExitCode) && postExitCode != 0)
         {
-            Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {child.ExitCode}). See log: {DefaultLogFilePath}");
-            return child.ExitCode;
+            Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {postExitCode}). See log: {DefaultLogFilePath}");
+            return postExitCode;
         }
 
-        Console.WriteLine($"WinGet Local Redirector started in the system tray (PID {child.Id}).");
+        Console.WriteLine($"WinGet Local Redirector started in the system tray (PID {child.ProcessId}).");
         return 0;
     }
 
@@ -274,8 +260,12 @@ public static class Program
         }
     }
 
-    private static bool TryAttachConsole(bool allowAlloc)
-        => ConsoleAttachment.TryAttach(allowAlloc);
+    internal static IReadOnlyList<string> BuildDetachedTrayArguments(string startupEventName, string[] filteredArgs)
+    {
+        List<string> result = ["--tray", StartupEventArg, startupEventName];
+        result.AddRange(filteredArgs);
+        return result;
+    }
 
     private static void PrintHelp()
     {
@@ -316,11 +306,17 @@ public static class Program
     public static WebApplication BuildWebApplication(
         string[] args,
         bool useTrayParentWindow = false,
-        Action<WebApplicationBuilder>? configureBuilder = null)
+        Action<WebApplicationBuilder>? configureBuilder = null,
+        bool suppressConsoleLogging = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
         builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
+
+        if (suppressConsoleLogging)
+        {
+            builder.Logging.ClearProviders();
+        }
 
         builder.Logging.AddProvider(new SimpleFileLoggerProvider(DefaultLogFilePath));
 

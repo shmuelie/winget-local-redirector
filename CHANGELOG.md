@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 - Fluent application icon (`assets/icon.svg`, `assets/icon.png`, and multi-size `src/WingetRedirector.Server/Assets/app.ico`) wired as the Win32 `<ApplicationIcon>` and system-tray `NotifyIcon` / owner form icon.
+- `WingetRedirector.Tray` (`OutputType=WinExe`) GUI launcher that starts `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
+
+### Changed
+- Switch `WingetRedirector.Server` to `OutputType=Exe` (`IMAGE_SUBSYSTEM_WINDOWS_CUI`) so `--version`, `--help`, `--console`, and detached tray launches natively block in PowerShell, `cmd.exe`, and scripts without `AttachConsole` timing races.
 
 ## [0.1.3] - 2026-12-09
 
@@ -37,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.0...v0.1.1

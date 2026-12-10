@@ -16,4 +16,6 @@
   - `Catalog/`: `CatalogService` and `WinGetYamlManifestLoader` (`YamlDotNet` + WinGet REST JSON), supporting `Packages`, `PipelineSources` auto-discovery, `TrustManifestHashes`, and `ado_only` artifact resolution.
 - **`src/WingetRedirector.Server`**:
   - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).
-  - `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
+  - Built as `OutputType=Exe` so terminal invocations (`--version`, `--help`, `--console`, detached `--tray` startup) natively block and wire stdio; `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
+- **`src/WingetRedirector.Tray`**:
+  - Minimal `OutputType=WinExe` GUI launcher that spawns `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
