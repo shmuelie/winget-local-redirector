@@ -19,3 +19,5 @@
   - Built as `OutputType=Exe` so terminal invocations (`--version`, `--help`, `--console`, detached `--tray` startup) natively block and wire stdio; `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
 - **`src/WingetRedirector.Tray`**:
   - Minimal `OutputType=WinExe` GUI launcher that spawns `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
+- **`packaging/`**:
+  - `Package.appxmanifest.in`, `Generate-MsixAssets.ps1`, `Assets/*.png`, and `New-MsixPackage.ps1` (`makepri` + `makeappx pack` + `makeappx bundle`) producing `win-x64`/`win-arm64` `.msix` packages and `.msixbundle` with `wlr.exe` App Execution Alias and opt-in `windows.startupTask`.

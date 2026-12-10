@@ -1,0 +1,221 @@
+<#
+.SYNOPSIS
+    Packages published WingetRedirector binaries into MSIX packages and/or an .msixbundle.
+#>
+param(
+    [string]$Version,
+    [ValidateSet('x64', 'arm64', 'both')]
+    [string]$Architecture = 'x64',
+    [string]$InputDirectory,
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\msix'),
+    [string]$Publisher = 'CN=Shmueli Englard',
+    [switch]$LayoutOnly,
+    [switch]$Bundle,
+    [switch]$Sign,
+    [string]$CertificatePath,
+    [string]$CertificatePassword
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Resolve-MsixVersion {
+    param([string]$SemVer)
+
+    $core = ($SemVer -split '\+', 2)[0]
+    $parts = $core -split '-', 2
+    $nums = $parts[0] -split '\.'
+    if ($nums.Count -lt 3) {
+        throw "Version '$SemVer' must have Major.Minor.Patch components."
+    }
+
+    $major = [int]$nums[0]
+    $minor = [int]$nums[1]
+    $patch = [int]$nums[2]
+    $revision = 0
+    if ($parts.Count -gt 1) {
+        $preMatch = [regex]::Match($parts[1], '(\d+)$')
+        $revision = if ($preMatch.Success) { [Math]::Max(1, [int]$preMatch.Groups[1].Value) } else { 1 }
+    }
+
+    foreach ($component in @($major, $minor, $patch, $revision)) {
+        if ($component -lt 0 -or $component -gt 65535) {
+            throw "MSIX version component '$component' in '$SemVer' is outside 0..65535."
+        }
+    }
+
+    return "$major.$minor.$patch.$revision"
+}
+
+function Find-SdkTool {
+    param([string]$ToolName)
+
+    $kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+    if (-not (Test-Path $kitsRoot)) {
+        throw "Windows 10/11 SDK not found at '$kitsRoot'."
+    }
+
+    $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+    $sdkVersions = Get-ChildItem -Path $kitsRoot -Directory -Filter '10.*' | Sort-Object Name -Descending
+    foreach ($verDir in $sdkVersions) {
+        $candidate = Join-Path $verDir.FullName "$hostArch\$ToolName"
+        if (Test-Path $candidate) { return $candidate }
+        $fallback = Join-Path $verDir.FullName "x64\$ToolName"
+        if (Test-Path $fallback) { return $fallback }
+    }
+
+    throw "Windows SDK tool '$ToolName' not found under '$kitsRoot'."
+}
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$props = Get-Content (Join-Path $PSScriptRoot '..\Directory.Build.props')
+    $Version = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+}
+
+$msixVersion = Resolve-MsixVersion -SemVer $Version
+$manifestTemplatePath = Join-Path $PSScriptRoot 'Package.appxmanifest.in'
+$assetsDir = Join-Path $PSScriptRoot 'Assets'
+if (-not (Test-Path $assetsDir) -or (Get-ChildItem $assetsDir -Filter '*.png').Count -eq 0) {
+    & (Join-Path $PSScriptRoot 'Generate-MsixAssets.ps1')
+}
+
+$makepri = Find-SdkTool 'makepri.exe'
+$makeappx = Find-SdkTool 'makeappx.exe'
+$signtool = if ($Sign -or $CertificatePath) { Find-SdkTool 'signtool.exe' } else { $null }
+
+$archs = if ($Architecture -eq 'both') { @('x64', 'arm64') } else { @($Architecture) }
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$resolvedOutput = (Resolve-Path $OutputDirectory).Path
+
+$effectivePublisher = $Publisher
+if ($CertificatePath -and (Test-Path $CertificatePath)) {
+    $certObj = if ($CertificatePassword) {
+        [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($CertificatePath, $CertificatePassword)
+    } else {
+        [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile($CertificatePath, $null)
+    }
+    $effectivePublisher = $certObj.Subject
+    $certObj.Dispose()
+}
+
+$builtMsixPaths = @()
+foreach ($arch in $archs) {
+    $rid = "win-$arch"
+    $publishDir = if ($InputDirectory) {
+        $archSub = Join-Path $InputDirectory $rid
+        if (Test-Path $archSub) { $archSub } else { $InputDirectory }
+    } else {
+        $autoOut = Join-Path $resolvedOutput "publish\$rid"
+        dotnet publish (Join-Path $PSScriptRoot '..\src\WingetRedirector.Server\WingetRedirector.Server.csproj') `
+            -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $autoOut | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for Server ($rid)" }
+
+        dotnet publish (Join-Path $PSScriptRoot '..\src\WingetRedirector.Tray\WingetRedirector.Tray.csproj') `
+            -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o $autoOut | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for Tray ($rid)" }
+        $autoOut
+    }
+
+    $layoutDir = Join-Path $resolvedOutput "layout-$arch"
+    Remove-Item $layoutDir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path (Join-Path $layoutDir 'Assets') -Force | Out-Null
+
+    foreach ($requiredFile in @('WingetRedirector.Server.exe', 'WingetRedirector.Tray.exe', 'appsettings.json')) {
+        $src = Join-Path $publishDir $requiredFile
+        if (-not (Test-Path $src)) {
+            throw "Required published file '$src' not found."
+        }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $layoutDir $requiredFile) -Force
+    }
+
+    Copy-Item -Path (Join-Path $assetsDir '*.png') -Destination (Join-Path $layoutDir 'Assets') -Force
+
+    $manifestText = (Get-Content -LiteralPath $manifestTemplatePath -Raw) `
+        -replace '\{\{PUBLISHER\}\}', [System.Security.SecurityElement]::Escape($effectivePublisher) `
+        -replace '\{\{VERSION\}\}', $msixVersion `
+        -replace '\{\{ARCH\}\}', $arch
+    Set-Content -Path (Join-Path $layoutDir 'AppxManifest.xml') -Value $manifestText -Encoding UTF8
+
+    $priConfig = Join-Path $resolvedOutput "priconfig-$arch.xml"
+    $priOut = Join-Path $layoutDir 'resources.pri'
+    & $makepri createconfig /cf $priConfig /dq en-US /o | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed for $arch" }
+    & $makepri new /pr $layoutDir /cf $priConfig /mn (Join-Path $layoutDir 'AppxManifest.xml') /of $priOut /o | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makepri new failed for $arch" }
+    Remove-Item $priConfig -Force -ErrorAction SilentlyContinue
+
+    if ($LayoutOnly) {
+        Write-Host "Staged loose MSIX layout at: $layoutDir"
+        continue
+    }
+
+    $msixPath = Join-Path $resolvedOutput "winget-local-redirector-v$Version-$rid.msix"
+    Remove-Item $msixPath -Force -ErrorAction SilentlyContinue
+    & $makeappx pack /d $layoutDir /p $msixPath /nv /o | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed for $arch" }
+    $builtMsixPaths += $msixPath
+}
+
+if ($LayoutOnly) {
+    return
+}
+
+$outputsToSign = @($builtMsixPaths)
+if ($Bundle) {
+    $bundleStaging = Join-Path $resolvedOutput ("bundle-stage-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $bundleStaging -Force | Out-Null
+    try {
+        foreach ($msix in $builtMsixPaths) {
+            # Stage as .appx in an isolated directory so makeappx bundle avoids recursion collisions and 0x80080215.
+            $appxName = [System.IO.Path]::ChangeExtension((Split-Path $msix -Leaf), '.appx')
+            Copy-Item -LiteralPath $msix -Destination (Join-Path $bundleStaging $appxName) -Force
+        }
+
+        $bundlePath = Join-Path $resolvedOutput "winget-local-redirector-v$Version.msixbundle"
+        Remove-Item $bundlePath -Force -ErrorAction SilentlyContinue
+        & $makeappx bundle /d $bundleStaging /p $bundlePath /bv $msixVersion /o | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed" }
+        $outputsToSign += $bundlePath
+    }
+    finally {
+        Remove-Item $bundleStaging -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if ($Sign -or $CertificatePath) {
+    $cleanupTempPfx = $false
+    $pfxToUse = $CertificatePath
+    $pfxPass = $CertificatePassword
+    if (-not $pfxToUse) {
+        $cert = New-SelfSignedCertificate `
+            -Type Custom `
+            -Subject $effectivePublisher `
+            -KeyUsage DigitalSignature `
+            -FriendlyName 'WinGet Local Redirector Dev Signing' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+        $pfxToUse = Join-Path $resolvedOutput 'dev-signing.pfx'
+        $pfxPass = [guid]::NewGuid().ToString('N')
+        $secPwd = ConvertTo-SecureString -String $pfxPass -Force -AsPlainText
+        Export-PfxCertificate -Cert $cert -FilePath $pfxToUse -Password $secPwd | Out-Null
+        Export-Certificate -Cert $cert -FilePath (Join-Path $resolvedOutput 'dev-signing.cer') | Out-Null
+        $cleanupTempPfx = $true
+    }
+
+    try {
+        foreach ($file in $outputsToSign) {
+            $signArgs = @('sign', '/fd', 'SHA256', '/f', $pfxToUse)
+            if ($pfxPass) { $signArgs += @('/p', $pfxPass) }
+            $signArgs += $file
+            & $signtool @signArgs | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for '$file'" }
+        }
+    }
+    finally {
+        if ($cleanupTempPfx) {
+            Remove-Item $pfxToUse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Write-Host "MSIX packaging complete:"
+$outputsToSign | ForEach-Object { Write-Host "  $_" }

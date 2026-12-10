@@ -21,3 +21,7 @@ jobs:
       - run: dotnet restore WingetLocalRedirector.slnx
       - run: dotnet build WingetLocalRedirector.slnx --no-restore -c Release
       - run: dotnet test WingetLocalRedirector.slnx --no-build -c Release
+      - name: Validate MSIX package layout and packing (x64)
+        shell: pwsh
+        run: ./packaging/New-MsixPackage.ps1 -Architecture x64 -OutputDirectory artifacts/msix-ci
+

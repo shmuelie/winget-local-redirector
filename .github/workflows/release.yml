@@ -137,10 +137,42 @@ jobs:
             Compress-Archive -Path $pdbFiles -DestinationPath $symZip -Force
           }
 
+          $msixArch = if ($rid -eq 'win-arm64') { 'arm64' } else { 'x64' }
+          $msixArgs = @{
+            Version = $version
+            Architecture = $msixArch
+            InputDirectory = $outDir
+            OutputDirectory = 'release-assets'
+          }
+
+          $certB64 = '${{ secrets.MSIX_SIGNING_CERT_BASE64 }}'
+          $certPwd = '${{ secrets.MSIX_SIGNING_CERT_PASSWORD }}'
+          $tempPfx = $null
+          if (-not [string]::IsNullOrWhiteSpace($certB64)) {
+            $tempPfx = Join-Path ([System.IO.Path]::GetTempPath()) "msix-signing-$msixArch.pfx"
+            [System.IO.File]::WriteAllBytes($tempPfx, [Convert]::FromBase64String($certB64))
+            $msixArgs['CertificatePath'] = $tempPfx
+            if (-not [string]::IsNullOrWhiteSpace($certPwd)) {
+              $msixArgs['CertificatePassword'] = $certPwd
+            }
+          }
+
+          try {
+            & ./packaging/New-MsixPackage.ps1 @msixArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          finally {
+            if ($tempPfx -and (Test-Path $tempPfx)) {
+              Remove-Item $tempPfx -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - uses: actions/upload-artifact@v7
         with:
           name: release-assets-${{ matrix.rid }}
-          path: release-assets/*.zip
+          path: |
+            release-assets/*.zip
+            release-assets/*.msix
           if-no-files-found: error
 
   release:
@@ -158,6 +190,60 @@ jobs:
           pattern: release-assets-*
           path: dist
           merge-multiple: true
+
+      - name: Bundle MSIX packages
+        shell: pwsh
+        run: |
+          $version = '${{ needs.validate.outputs.version }}'
+          $core = ($version -split '\+', 2)[0]
+          $parts = $core -split '-', 2
+          $nums = $parts[0] -split '\.'
+          $revision = 0
+          if ($parts.Count -gt 1) {
+            $m = [regex]::Match($parts[1], '(\d+)$')
+            $revision = if ($m.Success) { [Math]::Max(1, [int]$m.Groups[1].Value) } else { 1 }
+          }
+          $msixVersion = "$($nums[0]).$($nums[1]).$($nums[2]).$revision"
+
+          $kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $sdkDir = Get-ChildItem -Path $kitsRoot -Directory -Filter '10.*' | Sort-Object Name -Descending | Select-Object -First 1
+          $makeappx = Join-Path $sdkDir.FullName 'x64\makeappx.exe'
+          $signtool = Join-Path $sdkDir.FullName 'x64\signtool.exe'
+
+          $bundleStage = Join-Path ([System.IO.Path]::GetTempPath()) ("msix-bundle-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $bundleStage -Force | Out-Null
+          try {
+            foreach ($msix in (Get-ChildItem -Path 'dist' -Filter '*.msix' -File)) {
+              $appxName = [System.IO.Path]::ChangeExtension($msix.Name, '.appx')
+              Copy-Item -LiteralPath $msix.FullName -Destination (Join-Path $bundleStage $appxName) -Force
+            }
+
+            $bundlePath = "dist/winget-local-redirector-v$version.msixbundle"
+            & $makeappx bundle /d $bundleStage /p $bundlePath /bv $msixVersion /o
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $certB64 = '${{ secrets.MSIX_SIGNING_CERT_BASE64 }}'
+            $certPwd = '${{ secrets.MSIX_SIGNING_CERT_PASSWORD }}'
+            if (-not [string]::IsNullOrWhiteSpace($certB64)) {
+              $tempPfx = Join-Path ([System.IO.Path]::GetTempPath()) 'msix-bundle-signing.pfx'
+              [System.IO.File]::WriteAllBytes($tempPfx, [Convert]::FromBase64String($certB64))
+              try {
+                $signArgs = @('sign', '/fd', 'SHA256', '/f', $tempPfx)
+                if (-not [string]::IsNullOrWhiteSpace($certPwd)) {
+                  $signArgs += @('/p', $certPwd)
+                }
+                $signArgs += $bundlePath
+                & $signtool @signArgs
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+              finally {
+                Remove-Item $tempPfx -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          finally {
+            Remove-Item $bundleStage -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Generate SHA256SUMS.txt and release notes
         id: prep
@@ -191,6 +277,8 @@ jobs:
         with:
           subject-path: |
             dist/*.zip
+            dist/*.msix
+            dist/*.msixbundle
             dist/SHA256SUMS.txt
 
       - name: Create GitHub Release

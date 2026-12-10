@@ -144,7 +144,11 @@ public static class Program
                 || arg.Equals("--headless", StringComparison.OrdinalIgnoreCase)
                 || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)
                 || arg.Equals("--no-detach", StringComparison.OrdinalIgnoreCase)
-                || arg.Equals("--foreground", StringComparison.OrdinalIgnoreCase))
+                || arg.Equals("--foreground", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("/Startup", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("-Embedding", StringComparison.OrdinalIgnoreCase)
+                || arg.StartsWith("-ServerName:", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -309,9 +313,16 @@ public static class Program
         Action<WebApplicationBuilder>? configureBuilder = null,
         bool suppressConsoleLogging = false)
     {
-        WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            ContentRootPath = AppContext.BaseDirectory,
+        });
 
-        builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
+        if (configureBuilder is null)
+        {
+            builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
+        }
 
         if (suppressConsoleLogging)
         {

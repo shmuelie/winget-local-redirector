@@ -14,11 +14,12 @@ A localhost .NET 10 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
    ```powershell
    dotnet dev-certs https --trust
    ```
-2. Install from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) (or run from source):
-   - Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, and extract:
+2. Install from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) (or run/package from source):
+   - **Standalone ZIP**: Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, and extract:
      - Run `WingetRedirector.Tray.exe` from Explorer, Start Menu, or `shell:startup` to launch the system-tray host with no console window flash.
      - Run `WingetRedirector.Server.exe` from a terminal (`pwsh`, `cmd.exe`, scripts) for native blocking CLI output (`--version`, `--help`, `--console`, `--no-detach`, or default detached `--tray` startup).
-   - Or run from source:
+   - **MSIX / `.msixbundle`**: Build locally with `.\packaging\New-MsixPackage.ps1 -Architecture both -Bundle -Sign` (or download from GitHub Releases; unsigned release MSIX packages require signing before `Add-AppxPackage`). Installing the MSIX registers the **`wlr.exe`** App Execution Alias on `PATH` and an opt-in **Startup Apps** entry (disabled by default).
+   - **From source**:
      ```powershell
      dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj
      ```
@@ -31,7 +32,7 @@ A localhost .NET 10 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
 ## Cutting a Release
 1. Update `CHANGELOG.md` (move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`).
 2. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
-3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes self-contained single-file `win-x64` / `win-arm64` archives, symbol ZIPs, `SHA256SUMS.txt`, and build provenance attestations.
+3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes self-contained single-file `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, `SHA256SUMS.txt`, and build provenance attestations.
 
 ## Configuration Example
 Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu):

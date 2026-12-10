@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+### Added
+- MSIX / `.msixbundle` packaging (`packaging/Package.appxmanifest.in`, `packaging/New-MsixPackage.ps1`, `packaging/Generate-MsixAssets.ps1`, and `packaging/Assets/*.png`) for `win-x64` and `win-arm64`.
+- `wlr.exe` App Execution Alias pointing to `WingetRedirector.Server.exe` for direct CLI usage from any terminal, and opt-in `windows.startupTask` (`WingetRedirector.Tray.exe`, disabled by default) toggleable in Windows Settings → Startup Apps.
+- CI (`ci.yml`) validation for `x64` MSIX packaging and `.msix` / `.msixbundle` publication in `release.yml` (signed when `MSIX_SIGNING_CERT_BASE64` is configured).
+
+### Fixed
+- Anchor `WebApplicationOptions.ContentRootPath` to `AppContext.BaseDirectory` and filter Windows/MSIX activation flags (`-Embedding`, `/Startup`, `--startup`, `-ServerName:*`) in `FilterHostArgs` so packaged Start Menu and Startup Task launches resolve `appsettings.json` cleanly regardless of working directory.
+- Skip loading `%APPDATA%\winget-local-redirector\appsettings.json` when `Program.BuildWebApplication` receives a custom test configuration callback so integration tests remain isolated from local user configuration.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
@@ -51,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.2...v0.1.3
