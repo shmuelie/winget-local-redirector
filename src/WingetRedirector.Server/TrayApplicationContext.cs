@@ -192,20 +192,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _ownerForm.Dispose();
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            _app.StopAsync(cts.Token).GetAwaiter().GetResult();
-            _app.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error during graceful tray host shutdown.");
-        }
-        finally
-        {
-            ExitThread();
-        }
+        ExitThread();
     }
 
     protected override void Dispose(bool disposing)

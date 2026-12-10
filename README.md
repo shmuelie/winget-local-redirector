@@ -14,7 +14,7 @@ A localhost .NET 10 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
    dotnet dev-certs https --trust
    ```
 2. Install from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) (or run from source):
-   - Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, extract, and launch `WingetRedirector.Server.exe` (or run with `--console` / `--version`).
+   - Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, extract, and launch `WingetRedirector.Server.exe` (detaches into the system tray when invoked from a terminal; pass `--console`, `--no-detach`, `--version`, or `--help` as needed).
    - Or run from source:
      ```powershell
      dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj

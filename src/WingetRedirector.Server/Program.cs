@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
@@ -12,6 +13,9 @@ namespace WingetRedirector.Server;
 
 public static class Program
 {
+    private const string TrayMutexName = @"Local\WingetLocalRedirector.Tray";
+    private const string StartupEventArg = "--startup-event";
+
     public static string DefaultUserConfigPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "winget-local-redirector",
@@ -32,22 +36,30 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains("--version", StringComparer.OrdinalIgnoreCase))
+        if (HasFlag(args, "--version"))
         {
+            _ = TryAttachConsole(allowAlloc: false);
             Console.WriteLine(AppVersion);
             return 0;
         }
 
-        bool consoleMode = args.Contains("--console", StringComparer.OrdinalIgnoreCase)
-            || args.Contains("--headless", StringComparer.OrdinalIgnoreCase);
+        if (HasFlag(args, "--help") || HasFlag(args, "-h") || HasFlag(args, "-?"))
+        {
+            _ = TryAttachConsole(allowAlloc: false);
+            PrintHelp();
+            return 0;
+        }
 
-        string[] filteredArgs = args
-            .Where(a => !a.Equals("--console", StringComparison.OrdinalIgnoreCase)
-                && !a.Equals("--headless", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        bool consoleMode = HasFlag(args, "--console") || HasFlag(args, "--headless");
+        bool trayWorkerMode = HasFlag(args, "--tray");
+        bool noDetach = HasFlag(args, "--no-detach") || HasFlag(args, "--foreground");
+        string? startupEventName = ExtractOptionValue(args, StartupEventArg);
+
+        string[] filteredArgs = FilterHostArgs(args);
 
         if (consoleMode)
         {
+            _ = TryAttachConsole(allowAlloc: true);
             try
             {
                 WebApplication app = BuildWebApplication(filteredArgs, useTrayParentWindow: false);
@@ -62,10 +74,21 @@ public static class Program
             }
         }
 
+        if (!trayWorkerMode && !noDetach && TryAttachConsole(allowAlloc: false))
+        {
+            return LaunchDetachedTrayFromConsole(filteredArgs);
+        }
+
         ApplicationConfiguration.Initialize();
-        using var singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\WingetLocalRedirector.Tray", out bool createdNew);
+        using var singleInstanceMutex = new Mutex(initiallyOwned: true, TrayMutexName, out bool createdNew);
         if (!createdNew)
         {
+            if (!string.IsNullOrWhiteSpace(startupEventName))
+            {
+                SignalStartupEvent(startupEventName);
+                return 0;
+            }
+
             MessageBox.Show(
                 "WinGet Local Redirector is already running in the system tray.",
                 "WinGet Local Redirector",
@@ -74,12 +97,15 @@ public static class Program
             return 0;
         }
 
+        WebApplication? trayApp = null;
         try
         {
-            WebApplication trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
+            trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true);
             TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
 
             trayApp.StartAsync().GetAwaiter().GetResult();
+            SignalStartupEvent(startupEventName);
+
             using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath, DefaultLogFilePath);
             Application.Run(context);
             return 0;
@@ -87,13 +113,204 @@ public static class Program
         catch (Exception ex)
         {
             TryWriteStartupError(ex);
-            MessageBox.Show(
-                $"WinGet Local Redirector failed to start:\n\n{ex.Message}\n\nSee log: {DefaultLogFilePath}",
-                "WinGet Local Redirector",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            SignalStartupEvent(startupEventName);
+            if (string.IsNullOrWhiteSpace(startupEventName))
+            {
+                MessageBox.Show(
+                    $"WinGet Local Redirector failed to start:\n\n{ex.Message}\n\nSee log: {DefaultLogFilePath}",
+                    "WinGet Local Redirector",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
             return 1;
         }
+        finally
+        {
+            ShutdownTrayHost(trayApp);
+        }
+    }
+
+    internal static string[] FilterHostArgs(string[] args)
+    {
+        List<string> result = [];
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (arg.Equals("--console", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("--headless", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("--no-detach", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("--foreground", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (arg.Equals(StartupEventArg, StringComparison.OrdinalIgnoreCase))
+            {
+                i++;
+                continue;
+            }
+
+            if (arg.StartsWith(StartupEventArg + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            result.Add(arg);
+        }
+
+        return [.. result];
+    }
+
+    private static int LaunchDetachedTrayFromConsole(string[] filteredArgs)
+    {
+        if (Mutex.TryOpenExisting(TrayMutexName, out Mutex? existing))
+        {
+            existing.Dispose();
+            Console.WriteLine("WinGet Local Redirector is already running in the system tray.");
+            return 0;
+        }
+
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            Console.Error.WriteLine("Unable to determine executable path for detached tray launch.");
+            return 1;
+        }
+
+        string startupEventName = $"Local\\WingetLocalRedirector.Ready.{Guid.NewGuid():N}";
+        using var readyEvent = new EventWaitHandle(initialState: false, EventResetMode.ManualReset, startupEventName);
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = exePath,
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        startInfo.ArgumentList.Add("--tray");
+        startInfo.ArgumentList.Add(StartupEventArg);
+        startInfo.ArgumentList.Add(startupEventName);
+        foreach (string arg in filteredArgs)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using Process? child = Process.Start(startInfo);
+        if (child is null)
+        {
+            Console.Error.WriteLine("Failed to start background tray process.");
+            return 1;
+        }
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!readyEvent.WaitOne(100))
+        {
+            if (child.HasExited)
+            {
+                Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {child.ExitCode}). See log: {DefaultLogFilePath}");
+                return child.ExitCode == 0 ? 1 : child.ExitCode;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                Console.Error.WriteLine($"Timed out waiting for tray host startup. See log: {DefaultLogFilePath}");
+                return 1;
+            }
+        }
+
+        if (child.HasExited && child.ExitCode != 0)
+        {
+            Console.Error.WriteLine($"WinGet Local Redirector failed to start (exit code {child.ExitCode}). See log: {DefaultLogFilePath}");
+            return child.ExitCode;
+        }
+
+        Console.WriteLine($"WinGet Local Redirector started in the system tray (PID {child.Id}).");
+        return 0;
+    }
+
+    internal static void ShutdownTrayHost(WebApplication? trayApp)
+    {
+        if (trayApp is null)
+        {
+            return;
+        }
+
+        // Clear WinForms SynchronizationContext before async teardown so StopAsync/DisposeAsync cannot deadlock on the exited UI loop.
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            Task.Run(async () =>
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await trayApp.StopAsync(cts.Token).ConfigureAwait(false);
+                await trayApp.DisposeAsync().ConfigureAwait(false);
+            }).Wait(TimeSpan.FromSeconds(7));
+        }
+        catch (Exception ex)
+        {
+            TryWriteStartupError(ex);
+        }
+    }
+
+    private static void SignalStartupEvent(string? eventName)
+    {
+        if (string.IsNullOrWhiteSpace(eventName))
+        {
+            return;
+        }
+
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(eventName, out EventWaitHandle? handle))
+            {
+                using (handle)
+                {
+                    handle.Set();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or WaitHandleCannotBeOpenedException or IOException)
+        {
+        }
+    }
+
+    private static bool TryAttachConsole(bool allowAlloc)
+        => ConsoleAttachment.TryAttach(allowAlloc);
+
+    private static void PrintHelp()
+    {
+        Console.WriteLine($"""
+            WinGet Local Redirector v{AppVersion}
+            Usage: WingetRedirector.Server.exe [options]
+
+            Options:
+              (default)               Start in the Windows system tray (detaches when launched from a terminal)
+              --console, --headless   Run in the foreground console with live logging
+              --no-detach             Keep tray process attached to the current session
+              --version               Print application version and exit
+              --help, -h, -?          Show this help message
+              --urls <URLS>           Override loopback HTTPS listen URL(s)
+            """);
+    }
+
+    private static bool HasFlag(string[] args, string flag)
+        => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
+
+    private static string? ExtractOptionValue(string[] args, string optionName)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].StartsWith(optionName + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i][(optionName.Length + 1)..];
+            }
+            if (args[i].Equals(optionName, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
     }
 
     public static WebApplication BuildWebApplication(

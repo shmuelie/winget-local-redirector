@@ -1,3 +1,5 @@
+AllocConsole
+AttachConsole
 GetAncestor
 GetConsoleWindow
 MsiOpenDatabaseW
@@ -12,3 +14,4 @@ MSIDBOPEN_READONLY
 MSIDBOPEN_CREATE
 MsiDatabaseCommit
 WIN32_ERROR
+ATTACH_PARENT_PROCESS

@@ -21,10 +21,46 @@ namespace WingetRedirector.Tests;
 public sealed class WinGetEndpointIntegrationTests
 {
     [Fact]
-    public void ProgramVersionFlag_ReturnsZeroAndNonEmptyAppVersion()
+    public void ProgramFlagsAndFilterHostArgs_BehaveAsExpected()
     {
         Assert.False(string.IsNullOrWhiteSpace(Program.AppVersion));
         Assert.Equal(0, Program.Main(["--version"]));
+        Assert.Equal(0, Program.Main(["--help"]));
+
+        string[] filtered = Program.FilterHostArgs([
+            "--console",
+            "--tray",
+            "--no-detach",
+            "--startup-event",
+            "Local\\Evt1",
+            "--startup-event=Local\\Evt2",
+            "--urls",
+            "https://localhost:50443",
+        ]);
+        Assert.Equal(["--urls", "https://localhost:50443"], filtered);
+    }
+
+    [Fact]
+    public async Task ShutdownTrayHost_DoesNotDeadlockUnderWinFormsSyncContext()
+    {
+        WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+        {
+            builder.WebHost.UseTestServer();
+            builder.Services.Configure<RedirectorOptions>(opts => opts.Packages = []);
+        });
+        await app.StartAsync(TestContext.Current.CancellationToken);
+
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
+            Program.ShutdownTrayHost(app);
+            Assert.Null(SynchronizationContext.Current);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
     }
 
     [Fact]

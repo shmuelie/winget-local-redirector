@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
+### Fixed
+- Attach to or allocate a Windows console in `--version`, `--help`, and `--console` modes so `WinExe` CLI output and startup errors are visible in terminals.
+- Automatically detach tray launches started from a terminal into a background `--tray` process after waiting for Kestrel startup (override with `--no-detach`), so launching without `--console` no longer blocks the terminal.
+- Fix a UI-thread shutdown deadlock when exiting from the tray icon by clearing the WinForms `SynchronizationContext` and running `WebApplication.StopAsync`/`DisposeAsync` off the UI thread after `Application.Run` completes.
+
 ## [0.1.1] - 2026-12-09
 
 ### Fixed
@@ -21,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/shmuelie/winget-local-redirector/releases/tag/v0.1.0
