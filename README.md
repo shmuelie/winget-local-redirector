@@ -7,6 +7,7 @@ A localhost .NET 10 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
 - **Local Entra ID auth (no PATs)**: Multi-org / multi-tenant MSAL Windows Account Manager (WAM) broker authentication (`AcquireTokenSilent` with interactive fallback parented to the tray host).
 - **Metadata/Hash cache + direct streaming**: Computes and caches only `InstallerSha256` and extracted package metadata (`PackageFamilyName`, `SignatureSha256`, `ProductCode`, `UpgradeCode`, `AppsAndFeaturesEntries`); downloads stream directly from Azure DevOps.
 - **Config + WinGet YAML/JSON manifests**: Configure pipelines per package (`Packages`) or auto-discover multi-package pipelines (`PipelineSources`), and merge single-file/multi-file WinGet YAML or WinGet REST JSON manifests from disk or directly from an ADO build artifact (`ManifestArtifactName` + `ArtifactYamlPath`). Pre-populated `InstallerSha256` values in artifact manifests are trusted by default (`TrustManifestHashes: true`), and every installer resolves strictly to an ADO build artifact file.
+- **Azure Artifacts feeds**: Serve Windows binaries/installers from `NuGet` (`.nupkg`), `Npm` (`.tgz`), `PyPi` (`.whl`/`.tar.gz`), and `Cargo` (`.crate`) feeds via `FeedPackages` and `FeedSources` (org-scoped or project-scoped, with optional `@view` filtering, `.nuspec`/`package.json` metadata extraction, `FolderPath` scoped sub-zips, and on-the-fly `.tgz` → `.zip` transcoding).
 
 ## Prerequisites
 1. Trust the ASP.NET Core HTTPS development certificate (WinGet requires `https://` for REST sources):
@@ -59,6 +60,29 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
             "ArtifactName": "drop",
             "FilePattern": "**/*.msix",
             "InstallerType": "msix"
+          }
+        ]
+      }
+    ],
+    "FeedPackages": [
+      {
+        "PackageIdentifier": "Contoso.CliTool",
+        "Project": "MyProject",
+        "Feed": "Tools-feed",
+        "FeedPackageName": "Contoso.CliTool",
+        "Moniker": "clitool",
+        "Installers": [
+          {
+            "FolderPath": "/tools/x64",
+            "Architecture": "x64",
+            "InstallerType": "zip",
+            "NestedInstallerType": "portable",
+            "NestedInstallerFiles": [
+              {
+                "RelativeFilePath": "CliTool.exe",
+                "PortableCommandAlias": "clitool"
+              }
+            ]
           }
         ]
       }

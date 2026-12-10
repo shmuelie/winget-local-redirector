@@ -115,6 +115,57 @@ public static class WinGetEndpoints
             await plan.CopyToAsync(httpContext.Response.Body, cancellationToken).ConfigureAwait(false);
         });
 
+        endpoints.MapMethods(
+            "/feed-artifacts/{packageIdentifier}/{version}/{installerKey}",
+            [HttpMethods.Get, HttpMethods.Head],
+            async (
+            string packageIdentifier,
+            string version,
+            string installerKey,
+            [FromQuery(Name = "sig")] string? sig,
+            [FromQuery(Name = "exp")] string? exp,
+            HttpContext httpContext,
+            IOptionsMonitor<RedirectorOptions> options,
+            ICatalogService catalog,
+            CancellationToken cancellationToken) =>
+        {
+            string? secret = options.CurrentValue.CallerHeaderSecret;
+            bool authorized = IsCallerAuthorized(httpContext, secret)
+                || (!string.IsNullOrEmpty(secret)
+                    && ArtifactUrlSignature.VerifyFeed(secret, packageIdentifier, version, installerKey, sig, exp));
+
+            if (!authorized)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
+            ArtifactDownloadPlan? plan = await catalog
+                .PrepareFeedArtifactDownloadAsync(packageIdentifier, version, installerKey, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (plan is null)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = "application/octet-stream";
+            httpContext.Response.Headers.ContentDisposition = $"attachment; filename=\"{plan.FileName}\"";
+            if (plan.ContentLength.HasValue)
+            {
+                httpContext.Response.ContentLength = plan.ContentLength.Value;
+            }
+
+            if (HttpMethods.IsHead(httpContext.Request.Method))
+            {
+                return;
+            }
+
+            await plan.CopyToAsync(httpContext.Response.Body, cancellationToken).ConfigureAwait(false);
+        });
+
         return endpoints;
     }
 

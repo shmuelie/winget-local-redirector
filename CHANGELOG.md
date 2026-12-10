@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- Azure Artifacts feed support via `FeedPackages` and `FeedSources` (`Auto`, `NuGet`, `Npm`, `PyPi`, and `Cargo` protocols, supporting both organization-scoped and project-scoped feeds with optional `@view` filtering).
+- `AdoFeedClient` with WAM token refresh on `401` and cross-host `302`/`303` SAS redirect handling, short-lived archive leases, and `.nuspec` / `package.json` metadata extraction.
+- `FeedArchiveHelper` and `FeedCatalogService` supporting direct `.nupkg`/`.whl` streaming as `zip`, single-entry extraction (`FilePath` / `FilePattern`), `FolderPath` scoped sub-zip synthesis, and on-the-fly `.tgz`/`.tar.gz`/`.crate` to deterministic `.zip` conversion (`System.Formats.Tar`).
+- Signed `GET`/`HEAD` `/feed-artifacts/{packageIdentifier}/{version}/{installerKey}` endpoint with domain-separated HMAC query tokens.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
@@ -43,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.1...v0.1.2

@@ -42,4 +42,42 @@ public static class ArtifactUrlSignature
         return expectedBytes.Length == providedBytes.Length
             && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
+
+    public static string SignFeed(
+        string secret,
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        long expiresUnixSeconds)
+    {
+        byte[] keyBytes = Encoding.UTF8.GetBytes(secret);
+        byte[] payload = Encoding.UTF8.GetBytes($"feed|{packageIdentifier}|{version}|{installerKey}|{expiresUnixSeconds}");
+        byte[] hmac = HMACSHA256.HashData(keyBytes, payload);
+        return Convert.ToHexStringLower(hmac);
+    }
+
+    public static bool VerifyFeed(
+        string secret,
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        string? sig,
+        string? exp)
+    {
+        if (string.IsNullOrEmpty(sig) || !long.TryParse(exp, out long expiresUnixSeconds))
+        {
+            return false;
+        }
+
+        if (expiresUnixSeconds < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            return false;
+        }
+
+        string expected = SignFeed(secret, packageIdentifier, version, installerKey, expiresUnixSeconds);
+        byte[] expectedBytes = Encoding.UTF8.GetBytes(expected);
+        byte[] providedBytes = Encoding.UTF8.GetBytes(sig);
+        return expectedBytes.Length == providedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
+    }
 }

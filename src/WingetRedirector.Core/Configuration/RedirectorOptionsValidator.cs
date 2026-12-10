@@ -147,6 +147,75 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             }
         }
 
+        for (int i = 0; i < options.FeedPackages.Count; i++)
+        {
+            FeedPackageConfig pkg = options.FeedPackages[i];
+            string prefix = $"Redirector:FeedPackages[{i}]";
+
+            if (string.IsNullOrWhiteSpace(pkg.PackageIdentifier))
+            {
+                failures.Add($"{prefix}:PackageIdentifier is required.");
+            }
+
+            if (string.IsNullOrWhiteSpace(pkg.Feed))
+            {
+                failures.Add($"{prefix}:Feed is required.");
+            }
+
+            if (string.IsNullOrWhiteSpace(pkg.FeedPackageName))
+            {
+                failures.Add($"{prefix}:FeedPackageName is required.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.Organization) && !IsValidHttpsUri(pkg.Organization))
+            {
+                failures.Add($"{prefix}:Organization ('{pkg.Organization}') must be a valid HTTPS URI.");
+            }
+
+            if (pkg.VersionsCount is <= 0)
+            {
+                failures.Add($"{prefix}:VersionsCount must be greater than 0 when specified.");
+            }
+
+            if (pkg.VersionSource == VersionSourceMode.BuildNumberRegex)
+            {
+                if (string.IsNullOrWhiteSpace(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex is required when VersionSource is BuildNumberRegex.");
+                }
+                else if (!IsValidRegex(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex ('{pkg.VersionRegex}') is not a valid regular expression.");
+                }
+            }
+        }
+
+        for (int i = 0; i < options.FeedSources.Count; i++)
+        {
+            FeedSourceConfig src = options.FeedSources[i];
+            string prefix = $"Redirector:FeedSources[{i}]";
+
+            if (string.IsNullOrWhiteSpace(src.Feed))
+            {
+                failures.Add($"{prefix}:Feed is required.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.Organization) && !IsValidHttpsUri(src.Organization))
+            {
+                failures.Add($"{prefix}:Organization ('{src.Organization}') must be a valid HTTPS URI.");
+            }
+
+            if (src.MaxPackages < 1)
+            {
+                failures.Add($"{prefix}:MaxPackages must be at least 1.");
+            }
+
+            if (src.VersionsCount is <= 0)
+            {
+                failures.Add($"{prefix}:VersionsCount must be greater than 0 when specified.");
+            }
+        }
+
         return failures.Count > 0
             ? ValidateOptionsResult.Fail(failures)
             : ValidateOptionsResult.Success;

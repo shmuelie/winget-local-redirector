@@ -37,6 +37,12 @@ public interface ICatalogService
         int buildId,
         string installerKey,
         CancellationToken cancellationToken = default);
+
+    Task<ArtifactDownloadPlan?> PrepareFeedArtifactDownloadAsync(
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        CancellationToken cancellationToken = default);
 }
 
 internal sealed class CatalogService(
@@ -44,6 +50,7 @@ internal sealed class CatalogService(
     IAdoArtifactClient adoClient,
     IMetadataCache metadataCache,
     CompositeInstallerInspector inspector,
+    FeedCatalogService feedCatalog,
     ILogger<CatalogService> logger) : ICatalogService
 {
     private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0"];
@@ -158,6 +165,30 @@ internal sealed class CatalogService(
             });
         }
 
+        if (matches.Count < maxResults)
+        {
+            List<ManifestSearchResponseItemDto> feedMatches = await feedCatalog
+                .SearchAsync(opts, request, maxResults - matches.Count, cancellationToken)
+                .ConfigureAwait(false);
+
+            HashSet<string> seenIdentifiers = matches
+                .Select(m => m.PackageIdentifier)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (ManifestSearchResponseItemDto fm in feedMatches)
+            {
+                if (matches.Count >= maxResults)
+                {
+                    break;
+                }
+
+                if (seenIdentifiers.Add(fm.PackageIdentifier))
+                {
+                    matches.Add(fm);
+                }
+            }
+        }
+
         return new ManifestSearchResultDto
         {
             Data = matches,
@@ -226,12 +257,26 @@ internal sealed class CatalogService(
         CancellationToken cancellationToken = default)
     {
         RedirectorOptions opts = optionsMonitor.CurrentValue;
+
+        // Precedence: explicit Packages -> explicit FeedPackages -> PipelineSources -> FeedSources
+        bool isExplicitPipeline = opts.Packages.Any(p => string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+        if (!isExplicitPipeline)
+        {
+            bool isExplicitFeed = opts.FeedPackages.Any(p => string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+            if (isExplicitFeed)
+            {
+                return await feedCatalog.GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
         CatalogPackageEntry? entry = await FindCatalogPackageAsync(opts, packageIdentifier, cancellationToken)
             .ConfigureAwait(false);
 
         if (entry is null)
         {
-            return null;
+            return await feedCatalog.GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         PackageMappingConfig pkg = entry.Package;
@@ -504,6 +549,13 @@ internal sealed class CatalogService(
                 await result.Stream.CopyToAsync(dest, ct).ConfigureAwait(false);
             });
     }
+
+    public Task<ArtifactDownloadPlan?> PrepareFeedArtifactDownloadAsync(
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        CancellationToken cancellationToken = default)
+        => feedCatalog.PrepareArtifactDownloadAsync(optionsMonitor.CurrentValue, packageIdentifier, version, installerKey, cancellationToken);
 
     private async Task<CatalogPackageEntry?> FindCatalogPackageAsync(
         RedirectorOptions opts,

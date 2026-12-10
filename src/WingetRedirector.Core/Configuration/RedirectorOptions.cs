@@ -30,4 +30,8 @@ public sealed class RedirectorOptions
     public List<PackageMappingConfig> Packages { get; set; } = [];
 
     public List<PipelineSourceConfig> PipelineSources { get; set; } = [];
+
+    public List<FeedPackageConfig> FeedPackages { get; set; } = [];
+
+    public List<FeedSourceConfig> FeedSources { get; set; } = [];
 }

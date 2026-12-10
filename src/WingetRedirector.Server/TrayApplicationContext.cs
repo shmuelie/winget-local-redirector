@@ -93,7 +93,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        _statusItem.Text = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {opts.Packages.Count} pkg(s), {opts.PipelineSources.Count} pipeline(s) | {cache.InspectedEntryCount} cached";
+        int pkgCount = opts.Packages.Count + opts.FeedPackages.Count;
+        int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count;
+        _statusItem.Text = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
     }
 
     private void CopyWinGetSourceAddCommand()
@@ -130,6 +132,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             foreach (string tenant in opts.Packages
                 .Select(p => p.TenantId ?? opts.DefaultTenantId)
                 .Concat(opts.PipelineSources.Select(s => s.TenantId ?? opts.DefaultTenantId))
+                .Concat(opts.FeedPackages.Select(f => f.TenantId ?? opts.DefaultTenantId))
+                .Concat(opts.FeedSources.Select(s => s.TenantId ?? opts.DefaultTenantId))
                 .Append(opts.DefaultTenantId)
                 .Distinct(StringComparer.OrdinalIgnoreCase))
             {

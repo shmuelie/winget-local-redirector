@@ -17,8 +17,10 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IParentWindowProvider, ConsoleParentWindowProvider>();
         services.AddSingleton<IAdoTokenProvider, BrokerAdoTokenProvider>();
         services.AddSingleton<IAdoArtifactClient, AdoArtifactClient>();
+        services.AddSingleton<IAdoFeedClient, AdoFeedClient>();
         services.AddSingleton<IMetadataCache, JsonFileMetadataCache>();
         services.AddSingleton<CompositeInstallerInspector>();
+        services.AddSingleton<FeedCatalogService>();
         services.AddSingleton<ICatalogService, CatalogService>();
         return services;
     }

@@ -19,6 +19,8 @@ public interface IMetadataCache
 
     IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPackage(string organizationUrl, string project, int definitionId, string packageIdentifier);
 
+    IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPrefix(string keyPrefix);
+
     Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
         Func<CancellationToken, Task<InspectedArtifactMetadata>> factory,
@@ -32,6 +34,21 @@ public interface IMetadataCache
     Task<IReadOnlyList<AdoArtifactFileEntry>> GetOrListArtifactFilesAsync(
         string key,
         Func<CancellationToken, Task<IReadOnlyList<AdoArtifactFileEntry>>> factory,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<FeedPackageSummary>> GetOrFetchFeedPackagesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedPackageSummary>>> factory,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<FeedPackageVersionInfo>> GetOrFetchFeedVersionsAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedPackageVersionInfo>>> factory,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<FeedArchiveFileEntry>> GetOrListFeedArchiveFilesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedArchiveFileEntry>>> factory,
         CancellationToken cancellationToken = default);
 
     int InspectedEntryCount { get; }
@@ -53,6 +70,9 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
     private readonly ConcurrentDictionary<string, InspectedEntry> _inspected = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoBuildInfo>>> _builds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<AdoArtifactFileEntry>>> _artifactFiles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedPackageSummary>>> _feedPackages = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedPackageVersionInfo>>> _feedVersions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedArchiveFileEntry>>> _feedArchiveFiles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _ephemeral = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _inFlight = new(StringComparer.Ordinal);
     private readonly Lock _stateLock = new();
@@ -84,13 +104,13 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
     }
 
     public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPackage(string organizationUrl, string project, int definitionId, string packageIdentifier)
-    {
-        string prefix = $"inspect|{organizationUrl}|{project}|{definitionId}|{packageIdentifier}|";
-        return _inspected
-            .Where(kvp => kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        => GetInspectedForPrefix($"inspect|{organizationUrl}|{project}|{definitionId}|{packageIdentifier}|");
+
+    public IReadOnlyList<InspectedArtifactMetadata> GetInspectedForPrefix(string keyPrefix)
+        => _inspected
+            .Where(kvp => kvp.Key.StartsWith(keyPrefix, StringComparison.OrdinalIgnoreCase))
             .Select(kvp => kvp.Value.Metadata)
             .ToList();
-    }
 
     public Task<InspectedArtifactMetadata> GetOrComputeInspectedMetadataAsync(
         string key,
@@ -177,6 +197,24 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         CancellationToken cancellationToken = default)
         => GetOrFetchTimedAsync(_artifactFiles, "files", key, factory, cancellationToken);
 
+    public Task<IReadOnlyList<FeedPackageSummary>> GetOrFetchFeedPackagesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedPackageSummary>>> factory,
+        CancellationToken cancellationToken = default)
+        => GetOrFetchTimedAsync(_feedPackages, "feed-pkgs", key, factory, cancellationToken);
+
+    public Task<IReadOnlyList<FeedPackageVersionInfo>> GetOrFetchFeedVersionsAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedPackageVersionInfo>>> factory,
+        CancellationToken cancellationToken = default)
+        => GetOrFetchTimedAsync(_feedVersions, "feed-vers", key, factory, cancellationToken);
+
+    public Task<IReadOnlyList<FeedArchiveFileEntry>> GetOrListFeedArchiveFilesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<FeedArchiveFileEntry>>> factory,
+        CancellationToken cancellationToken = default)
+        => GetOrFetchTimedAsync(_feedArchiveFiles, "feed-files", key, factory, cancellationToken);
+
     public void InvalidateDiscoveryCache()
     {
         lock (_stateLock)
@@ -184,6 +222,9 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             _discoveryGeneration++;
             _builds.Clear();
             _artifactFiles.Clear();
+            _feedPackages.Clear();
+            _feedVersions.Clear();
+            _feedArchiveFiles.Clear();
             _ephemeral.Clear();
         }
     }
@@ -196,6 +237,9 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             _discoveryGeneration++;
             _builds.Clear();
             _artifactFiles.Clear();
+            _feedPackages.Clear();
+            _feedVersions.Clear();
+            _feedArchiveFiles.Clear();
             _ephemeral.Clear();
         }
 

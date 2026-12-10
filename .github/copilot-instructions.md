@@ -10,10 +10,10 @@
 
 ## Architecture & Conventions
 - **`src/WingetRedirector.Core`**:
-  - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth) and `ExtendedBuildHttpClient` (ADO artifact location `1db06c96-014e-44e1-ac91-90b2d4b3e984` + SAS redirect handling + `Container` zip fallback).
+  - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth), `ExtendedBuildHttpClient` (ADO artifact location `1db06c96-014e-44e1-ac91-90b2d4b3e984` + SAS redirect handling + `Container` zip fallback), `AdoFeedClient` (Azure Artifacts `NuGet`, `Npm`, `PyPi`, `Cargo` feed discovery/streaming + SAS redirect handling), and `FeedArchiveHelper` (`ZipArchive` + `System.Formats.Tar.TarReader`).
   - `Inspection/`: Pluggable `IInstallerMetadataInspector` implementations (`MsixMetadataInspector`, `MsiMetadataInspector` via CsWin32 `msi.dll`, `PeMetadataInspector`, `ZipMetadataInspector`) and `DeterministicZipBuilder` (uses `System.IO.Pipelines.Pipe` + fixed timestamps so inspected hashes match streamed HTTP zip downloads byte-for-byte).
   - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata; binaries are never persisted long-term.
-  - `Catalog/`: `CatalogService` and `WinGetYamlManifestLoader` (`YamlDotNet` + WinGet REST JSON), supporting `Packages`, `PipelineSources` auto-discovery, `TrustManifestHashes`, and `ado_only` artifact resolution.
+  - `Catalog/`: `CatalogService`, `FeedCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` + WinGet REST JSON), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
 - **`src/WingetRedirector.Server`**:
   - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).
   - Built as `OutputType=Exe` so terminal invocations (`--version`, `--help`, `--console`, detached `--tray` startup) natively block and wire stdio; `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
