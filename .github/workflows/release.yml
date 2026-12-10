@@ -63,7 +63,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - run: dotnet restore WingetLocalRedirector.slnx
       - run: dotnet build WingetLocalRedirector.slnx --no-restore -c Release
@@ -81,7 +81,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Publish single-file self-contained server (${{ matrix.rid }})
         shell: pwsh

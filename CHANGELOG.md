@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Upgrade solution target framework (`net11.0-windows10.0.19041.0`), `global.json` SDK (`11.0.100`), Microsoft.AspNetCore/Extensions/Cryptography packages (`11.0.1`), and GitHub Actions workflows (`11.0.x`) to .NET 11.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
