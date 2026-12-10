@@ -1788,7 +1788,7 @@ internal sealed class CatalogService(
     private static string NormalizeFolderPrefix(string folderPath)
     {
         string normalized = folderPath.Replace('\\', '/').Trim('/');
-        return "/" + normalized + "/";
+        return normalized.Length == 0 ? "/" : "/" + normalized + "/";
     }
 
     private static AdoOrgContext ResolveOrg(RedirectorOptions opts, PackageMappingConfig pkg)

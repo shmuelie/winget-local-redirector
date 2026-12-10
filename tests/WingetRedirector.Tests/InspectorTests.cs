@@ -150,6 +150,27 @@ public sealed class InspectorTests
     }
 
     [Fact]
+    public async Task DeterministicZipBuilder_ProducesIdenticalBytesAcrossDifferentReadChunkSizes()
+    {
+        byte[] payload = File.ReadAllBytes(typeof(InspectorTests).Assembly.Location);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        await using var zipSmallChunks = new MemoryStream();
+        await DeterministicZipBuilder.WriteDeterministicZipAsync(
+            zipSmallChunks,
+            [new("app/tool.dll", _ => Task.FromResult<Stream>(new MaxReadChunkStream(payload, maxChunkSize: 137)))],
+            ct);
+
+        await using var zipLargeChunks = new MemoryStream();
+        await DeterministicZipBuilder.WriteDeterministicZipAsync(
+            zipLargeChunks,
+            [new("app/tool.dll", _ => Task.FromResult<Stream>(new MaxReadChunkStream(payload, maxChunkSize: 81920)))],
+            ct);
+
+        Assert.Equal(zipLargeChunks.ToArray(), zipSmallChunks.ToArray());
+    }
+
+    [Fact]
     public async Task DeterministicZipBuilder_CancelsProducerWhenDestinationThrowsWithoutHanging()
     {
         byte[] largeChunk = new byte[256 * 1024];
@@ -285,5 +306,50 @@ public sealed class InspectorTests
             => Task.FromException(new IOException("Simulated disk full."));
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
             => ValueTask.FromException(new IOException("Simulated disk full."));
+    }
+
+    private sealed class MaxReadChunkStream(byte[] data, int maxChunkSize) : Stream
+    {
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => data.Length;
+        public override long Position { get => _offset; set => throw new NotSupportedException(); }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int remaining = data.Length - _offset;
+            if (remaining <= 0)
+            {
+                return 0;
+            }
+
+            int take = Math.Min(remaining, Math.Min(count, maxChunkSize));
+            data.AsSpan(_offset, take).CopyTo(buffer.AsSpan(offset, take));
+            _offset += take;
+            return take;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int remaining = data.Length - _offset;
+            if (remaining <= 0)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            int take = Math.Min(remaining, Math.Min(buffer.Length, maxChunkSize));
+            data.AsSpan(_offset, take).CopyTo(buffer.Span[..take]);
+            _offset += take;
+            return ValueTask.FromResult(take);
+        }
     }
 }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Security.Cryptography;
@@ -10,6 +11,7 @@ public sealed record DeterministicZipInput(
 
 public static class DeterministicZipBuilder
 {
+    private const int ChunkSize = 65536;
     private static readonly DateTimeOffset FixedEntryTimestamp = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     public static async Task WriteDeterministicZipAsync(
@@ -27,6 +29,7 @@ public static class DeterministicZipBuilder
         var pipe = new Pipe();
         using var producerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task copyTask = CopyPipeToDestinationAsync(pipe.Reader, destination, producerCts, cancellationToken);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         try
         {
             await using (Stream writerStream = pipe.Writer.AsStream(leaveOpen: true))
@@ -42,7 +45,8 @@ public static class DeterministicZipBuilder
 
                     await using Stream entryStream = await entry.OpenAsync(producerCts.Token).ConfigureAwait(false);
                     await using Stream source = await input.OpenStreamAsync(producerCts.Token).ConfigureAwait(false);
-                    await source.CopyToAsync(entryStream, producerCts.Token).ConfigureAwait(false);
+                    await CopyInFixedChunksAsync(source, entryStream, buffer.AsMemory(0, ChunkSize), producerCts.Token)
+                        .ConfigureAwait(false);
                 }
             }
 
@@ -54,6 +58,31 @@ public static class DeterministicZipBuilder
             await pipe.Writer.CompleteAsync(ex).ConfigureAwait(false);
             try { await copyTask.ConfigureAwait(false); } catch { }
             throw;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    // Feed DeflateStream fixed-size blocks so zlib-ng block/Huffman choices stay identical across variable HTTP reads.
+    private static async Task CopyInFixedChunksAsync(
+        Stream source,
+        Stream destination,
+        Memory<byte> chunkBuffer,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            int bytesRead = await source
+                .ReadAtLeastAsync(chunkBuffer, chunkBuffer.Length, throwOnEndOfStream: false, cancellationToken)
+                .ConfigureAwait(false);
+            if (bytesRead == 0)
+            {
+                break;
+            }
+
+            await destination.WriteAsync(chunkBuffer[..bytesRead], cancellationToken).ConfigureAwait(false);
         }
     }
 

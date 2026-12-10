@@ -131,14 +131,15 @@ public sealed class WinGetEndpointIntegrationTests
                                 new InstallerMappingConfig
                                 {
                                     ArtifactName = "drop_portable",
-                                    FolderPath = "/portable",
+                                    FolderPath = "/",
+                                    FolderFilePattern = "*.exe",
                                     InstallerType = "zip",
                                     NestedInstallerType = "portable",
                                     NestedInstallerFiles =
                                     [
                                         new NestedInstallerFileConfig
                                         {
-                                            RelativeFilePath = "tool.exe",
+                                            RelativeFilePath = "portable/tool.exe",
                                             PortableCommandAlias = "ctool",
                                         },
                                     ],
