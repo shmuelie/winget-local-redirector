@@ -1367,6 +1367,15 @@ public sealed class WinGetEndpointIntegrationTests
         }
     }
 
+    [Fact]
+    public void TrayApplicationContext_LoadAppIcon_LoadsEmbeddedIcon()
+    {
+        using System.Drawing.Icon? icon = TrayApplicationContext.LoadAppIcon();
+        Assert.NotNull(icon);
+        Assert.True(icon!.Width > 0);
+        Assert.True(icon.Height > 0);
+    }
+
     private sealed class StubTokenProvider : IAdoTokenProvider
     {
         public Task<string> GetAccessTokenAsync(string tenantId, CancellationToken cancellationToken = default) => Task.FromResult("fake-token");

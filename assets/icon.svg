@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="pkgBase" x1="6" y1="6" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0078D4" />
+      <stop offset="100%" stop-color="#003E73" />
+    </linearGradient>
+    <linearGradient id="pkgTop" x1="8" y1="4" x2="38" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6CE0FF" />
+      <stop offset="100%" stop-color="#1E8AE8" />
+    </linearGradient>
+    <linearGradient id="pkgLeft" x1="6" y1="15" x2="23" y2="43" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F7AD9" />
+      <stop offset="100%" stop-color="#004C8C" />
+    </linearGradient>
+    <linearGradient id="pkgRight" x1="23" y1="15" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005DB3" />
+      <stop offset="100%" stop-color="#003463" />
+    </linearGradient>
+    <linearGradient id="badgeGrad" x1="25" y1="25" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2EE6CE" />
+      <stop offset="100%" stop-color="#008E9B" />
+    </linearGradient>
+    <clipPath id="cubeClip">
+      <path d="M21.4 4.35C22.4 3.77 23.6 3.77 24.6 4.35L39.4 12.9C40.4 13.48 41 14.54 41 15.69V32.31C41 33.46 40.4 34.52 39.4 35.1L24.6 43.65C23.6 44.23 22.4 44.23 21.4 43.65L6.6 35.1C5.6 34.52 5 33.46 5 32.31V15.69C5 14.54 5.6 13.48 6.6 12.9L21.4 4.35Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Unified rounded isometric cube (zero corner notches) -->
+  <g clip-path="url(#cubeClip)">
+    <rect x="4" y="3" width="38" height="42" fill="url(#pkgBase)" />
+    <!-- Top face -->
+    <polygon points="23,3 42,14 23,25 4,14" fill="url(#pkgTop)" />
+    <!-- Tape / box seam across top face -->
+    <polygon points="13.2,8.65 30.8,18.85 34.2,16.85 16.6,6.65" fill="#FFFFFF" fill-opacity="0.30" />
+    <!-- Left face -->
+    <polygon points="4,14 23,25 23,45 4,34" fill="url(#pkgLeft)" />
+    <!-- Right face -->
+    <polygon points="23,25 42,14 42,34 23,45" fill="url(#pkgRight)" />
+    <!-- Crisp inner Y-ridge highlight -->
+    <path d="M4.5 14.3L23 25L41.5 14.3M23 25V44.5" stroke="#8CE5FF" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round" />
+  </g>
+
+  <!-- Subtle exterior edge highlight -->
+  <path d="M21.4 4.35C22.4 3.77 23.6 3.77 24.6 4.35L39.4 12.9C40.4 13.48 41 14.54 41 15.69V32.31C41 33.46 40.4 34.52 39.4 35.1L24.6 43.65C23.6 44.23 22.4 44.23 21.4 43.65L6.6 35.1C5.6 34.52 5 33.46 5 32.31V15.69C5 14.54 5.6 13.48 6.6 12.9L21.4 4.35Z" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" />
+
+  <!-- Localhost redirector badge (bottom-right) -->
+  <circle cx="34" cy="34" r="10.8" fill="url(#badgeGrad)" stroke="#00294D" stroke-width="1.6" />
+
+  <!-- Clean curved redirect arrow -->
+  <path d="M28.5 38.4V36.4C28.5 32.6 31.4 29.8 35.2 29.8H37.8" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M34.9 26.8L39.2 29.8L34.9 32.8" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

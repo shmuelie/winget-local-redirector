@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Fluent application icon (`assets/icon.svg`, `assets/icon.png`, and multi-size `src/WingetRedirector.Server/Assets/app.ico`) wired as the Win32 `<ApplicationIcon>` and system-tray `NotifyIcon` / owner form icon.
+
 ## [0.1.3] - 2026-12-09
 
 ### Fixed

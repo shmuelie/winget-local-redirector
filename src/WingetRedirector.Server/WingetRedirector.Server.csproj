@@ -9,7 +9,12 @@
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <RootNamespace>WingetRedirector.Server</RootNamespace>
     <AssemblyName>WingetRedirector.Server</AssemblyName>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="WingetRedirector.Server.Assets.app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <Content Update="appsettings.json" ExcludeFromSingleFile="true" CopyToPublishDirectory="PreserveNewest" />

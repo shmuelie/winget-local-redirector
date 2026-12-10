@@ -12,6 +12,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly WebApplication _app;
     private readonly Form _ownerForm;
+    private readonly Icon? _ownedTrayIcon;
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ILogger<TrayApplicationContext> _logger;
@@ -39,6 +40,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = _ownerForm.Handle;
         windowProvider.SetWindowHandle(_ownerForm.Handle);
 
+        _ownedTrayIcon = LoadAppIcon();
+        Icon trayIcon = _ownedTrayIcon ?? SystemIcons.Application;
+        _ownerForm.Icon = trayIcon;
+
         string serverUrl = ResolveDisplayServerUrl();
 
         _statusItem = new ToolStripMenuItem($"v{Program.AppVersion} | Listening on {serverUrl}") { Enabled = false };
@@ -65,11 +70,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _notifyIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = trayIcon,
             Text = trayTitle,
             ContextMenuStrip = menu,
             Visible = true,
         };
+    }
+
+    internal static Icon? LoadAppIcon()
+    {
+        using Stream? stream = typeof(TrayApplicationContext).Assembly
+            .GetManifestResourceStream("WingetRedirector.Server.Assets.app.ico");
+        if (stream is null)
+        {
+            return null;
+        }
+
+        return new Icon(stream, SystemInformation.SmallIconSize);
     }
 
     private void UpdateStatusLabel()
@@ -192,6 +209,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _ownerForm.Dispose();
+        _ownedTrayIcon?.Dispose();
         ExitThread();
     }
 
@@ -201,6 +219,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _notifyIcon.Dispose();
             _ownerForm.Dispose();
+            _ownedTrayIcon?.Dispose();
         }
         base.Dispose(disposing);
     }
