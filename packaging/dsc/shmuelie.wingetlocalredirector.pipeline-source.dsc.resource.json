@@ -1,0 +1,77 @@
+{
+  "$schema": "https://aka.ms/dsc/schemas/v3/bundled/resource/manifest.json",
+  "type": "Shmuelie.WinGetLocalRedirector/PipelineSource",
+  "version": "{{VERSION}}",
+  "description": "Manages an Azure Pipelines manifest auto-discovery source in WinGet Local Redirector appsettings.json.",
+  "tags": [
+    "WinGet",
+    "AzureDevOps",
+    "WinGetLocalRedirector"
+  ],
+  "get": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "pipeline-source",
+      "get"
+    ],
+    "input": "stdin"
+  },
+  "test": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "pipeline-source",
+      "test"
+    ],
+    "input": "stdin",
+    "return": "stateAndDiff"
+  },
+  "set": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "pipeline-source",
+      "set"
+    ],
+    "input": "stdin",
+    "implementsPretest": true,
+    "handlesExist": true,
+    "return": "stateAndDiff"
+  },
+  "delete": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "pipeline-source",
+      "delete"
+    ],
+    "input": "stdin"
+  },
+  "export": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "pipeline-source",
+      "export"
+    ],
+    "input": "stdin"
+  },
+  "schema": {
+    "command": {
+      "executable": "{{EXECUTABLE}}",
+      "args": [
+        "dsc",
+        "pipeline-source",
+        "schema"
+      ]
+    }
+  },
+  "exitCodes": {
+    "0": "Success",
+    "1": "Unexpected error",
+    "2": "Invalid CLI arguments or malformed JSON input",
+    "3": "Configuration validation failed",
+    "4": "Configuration file I/O error"
+  }
+}

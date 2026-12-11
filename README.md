@@ -91,3 +91,48 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
   }
 }
 ```
+
+## Declarative Configuration (DSC v3 / WinGet Configuration)
+`winget-local-redirector` ships native **DSC v3 command-based resources** (`Shmuelie.WinGetLocalRedirector/*`) for managing `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`:
+
+| Resource | Purpose | Operations |
+|---|---|---|
+| `Shmuelie.WinGetLocalRedirector/Config` | Manage the complete `Redirector` section | `get`, `test`, `set`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Settings` | Manage top-level scalar settings without touching package/source arrays | `get`, `test`, `set`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Package` | Manage a single `Packages[]` entry (keyed by `PackageIdentifier`) | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/PipelineSource` | Manage a single `PipelineSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/FeedPackage` | Manage a single `FeedPackages[]` entry (keyed by `PackageIdentifier`) | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/FeedSource` | Manage a single `FeedSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
+
+- **Discovery**: MSIX installs place `*.dsc.resource.json` at the package root (`wlr.exe`) for automatic discovery by DSC v3 (`Microsoft.Windows.Appx/Discover`). For standalone ZIP installs, add the extracted folder to `PATH` or `DSC_RESOURCE_PATH`.
+- **Optional `ConfigPath`**: Every resource defaults to `%APPDATA%\winget-local-redirector\appsettings.json` and accepts an optional `ConfigPath` property (or CLI `--config <path>`).
+
+Example DSC v3 document (`redirector.dsc.yaml`):
+```yaml
+$schema: https://aka.ms/dsc/schemas/v3/bundled/config/document.json
+resources:
+  - name: Configure Redirector Settings
+    type: Shmuelie.WinGetLocalRedirector/Settings
+    properties:
+      DefaultOrganization: https://dev.azure.com/myorg/
+      Port: 50443
+      BuildsPerPackage: 5
+  - name: Add MyApp Pipeline Package
+    type: Shmuelie.WinGetLocalRedirector/Package
+    properties:
+      PackageIdentifier: Contoso.MyApp
+      Project: MyProject
+      DefinitionId: 12345
+      Branch: refs/heads/main
+      Installers:
+        - ArtifactName: drop
+          FilePattern: "**/*.msix"
+          InstallerType: msix
+```
+
+Apply, test, or export existing configuration:
+```powershell
+dsc config set -f redirector.dsc.yaml
+dsc config test -f redirector.dsc.yaml
+dsc resource export -r Shmuelie.WinGetLocalRedirector/Package
+```

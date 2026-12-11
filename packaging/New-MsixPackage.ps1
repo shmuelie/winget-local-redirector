@@ -131,6 +131,11 @@ foreach ($arch in $archs) {
         Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $layoutDir $dll.Name) -Force
     }
 
+    & (Join-Path $PSScriptRoot 'Stage-DscManifests.ps1') `
+        -OutputDirectory $layoutDir `
+        -Version $Version `
+        -Executable 'wlr.exe'
+
     Copy-Item -Path (Join-Path $assetsDir '*.png') -Destination (Join-Path $layoutDir 'Assets') -Force
 
     $manifestText = (Get-Content -LiteralPath $manifestTemplatePath -Raw) `

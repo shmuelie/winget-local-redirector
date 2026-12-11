@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Native **DSC v3 command-based resources** (`Shmuelie.WinGetLocalRedirector/{Config,Settings,Package,PipelineSource,FeedPackage,FeedSource}`) exposed via `wlr dsc <resource> <get|test|set|delete|export|schema>` with optional `ConfigPath` property, `JsonSchemaExporter` Draft 2020-12 schemas, process-safe atomic `appsettings.json` updates preserving unrelated sections, and stamped `*.dsc.resource.json` manifests in both MSIX packages (`wlr.exe`, auto-discovered by `Microsoft.Windows.Appx/Discover`) and standalone ZIP archives.
+
 ### Changed
 - Upgrade solution target framework (`net11.0-windows10.0.19041.0`), `global.json` SDK (`11.0.100`), Microsoft.AspNetCore/Extensions/Cryptography packages (`11.0.1`), and GitHub Actions workflows (`11.0.x`) to .NET 11.
 - Enable **Native AOT** (`<PublishAot>true</PublishAot>`) across `WingetRedirector.Server` and `WingetRedirector.Tray` (with `<IsAotCompatible>true</IsAotCompatible>` on `WingetRedirector.Core`):

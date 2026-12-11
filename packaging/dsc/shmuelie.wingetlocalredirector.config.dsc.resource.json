@@ -1,0 +1,67 @@
+{
+  "$schema": "https://aka.ms/dsc/schemas/v3/bundled/resource/manifest.json",
+  "type": "Shmuelie.WinGetLocalRedirector/Config",
+  "version": "{{VERSION}}",
+  "description": "Manages the complete Redirector configuration section in WinGet Local Redirector appsettings.json.",
+  "tags": [
+    "WinGet",
+    "AzureDevOps",
+    "WinGetLocalRedirector"
+  ],
+  "get": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "config",
+      "get"
+    ],
+    "input": "stdin"
+  },
+  "test": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "config",
+      "test"
+    ],
+    "input": "stdin",
+    "return": "stateAndDiff"
+  },
+  "set": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "config",
+      "set"
+    ],
+    "input": "stdin",
+    "implementsPretest": true,
+    "return": "stateAndDiff"
+  },
+  "export": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "config",
+      "export"
+    ],
+    "input": "stdin"
+  },
+  "schema": {
+    "command": {
+      "executable": "{{EXECUTABLE}}",
+      "args": [
+        "dsc",
+        "config",
+        "schema"
+      ]
+    }
+  },
+  "exitCodes": {
+    "0": "Success",
+    "1": "Unexpected error",
+    "2": "Invalid CLI arguments or malformed JSON input",
+    "3": "Configuration validation failed",
+    "4": "Configuration file I/O error"
+  }
+}

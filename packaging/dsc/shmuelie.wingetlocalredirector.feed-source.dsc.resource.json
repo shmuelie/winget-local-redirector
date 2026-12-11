@@ -1,0 +1,77 @@
+{
+  "$schema": "https://aka.ms/dsc/schemas/v3/bundled/resource/manifest.json",
+  "type": "Shmuelie.WinGetLocalRedirector/FeedSource",
+  "version": "{{VERSION}}",
+  "description": "Manages an Azure Artifacts feed auto-discovery source in WinGet Local Redirector appsettings.json.",
+  "tags": [
+    "WinGet",
+    "AzureDevOps",
+    "WinGetLocalRedirector"
+  ],
+  "get": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "feed-source",
+      "get"
+    ],
+    "input": "stdin"
+  },
+  "test": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "feed-source",
+      "test"
+    ],
+    "input": "stdin",
+    "return": "stateAndDiff"
+  },
+  "set": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "feed-source",
+      "set"
+    ],
+    "input": "stdin",
+    "implementsPretest": true,
+    "handlesExist": true,
+    "return": "stateAndDiff"
+  },
+  "delete": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "feed-source",
+      "delete"
+    ],
+    "input": "stdin"
+  },
+  "export": {
+    "executable": "{{EXECUTABLE}}",
+    "args": [
+      "dsc",
+      "feed-source",
+      "export"
+    ],
+    "input": "stdin"
+  },
+  "schema": {
+    "command": {
+      "executable": "{{EXECUTABLE}}",
+      "args": [
+        "dsc",
+        "feed-source",
+        "schema"
+      ]
+    }
+  },
+  "exitCodes": {
+    "0": "Success",
+    "1": "Unexpected error",
+    "2": "Invalid CLI arguments or malformed JSON input",
+    "3": "Configuration validation failed",
+    "4": "Configuration file I/O error"
+  }
+}

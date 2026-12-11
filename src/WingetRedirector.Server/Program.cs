@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using WingetRedirector.Core;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Configuration;
+using WingetRedirector.Core.Dsc;
 
 namespace WingetRedirector.Server;
 
@@ -36,6 +37,17 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0].Equals("dsc", StringComparison.OrdinalIgnoreCase))
+        {
+            return DscCommandRunner.Run(
+                args[1..],
+                DefaultUserConfigPath,
+                Console.In,
+                Console.Out,
+                Console.Error,
+                Console.IsInputRedirected);
+        }
+
         if (HasFlag(args, "--version"))
         {
             Console.WriteLine(AppVersion);
@@ -271,6 +283,7 @@ public static class Program
         Console.WriteLine($"""
             WinGet Local Redirector v{AppVersion}
             Usage: WingetRedirector.Server.exe [options]
+                   WingetRedirector.Server.exe dsc <resource> <operation> [--config <path>] [--input <json>]
 
             Options:
               (default)               Start in the Windows system tray (detaches when launched from a terminal)
@@ -279,6 +292,10 @@ public static class Program
               --version               Print application version and exit
               --help, -h, -?          Show this help message
               --urls <URLS>           Override loopback HTTPS listen URL(s)
+
+            DSC v3 Resources:
+              dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,
+                                      pipeline-source, feed-package, feed-source)
             """);
     }
 

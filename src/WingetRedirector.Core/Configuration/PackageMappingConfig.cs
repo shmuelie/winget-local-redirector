@@ -1,5 +1,8 @@
+using System.Text.Json.Serialization;
+
 namespace WingetRedirector.Core.Configuration;
 
+[JsonConverter(typeof(JsonStringEnumConverter<VersionSourceMode>))]
 public enum VersionSourceMode
 {
     BuildNumber = 0,
