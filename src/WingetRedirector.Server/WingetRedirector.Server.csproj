@@ -2,9 +2,10 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <UseWindowsForms>true</UseWindowsForms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishAot>true</PublishAot>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <IsWebConfigTransformDisabled>true</IsWebConfigTransformDisabled>
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <RootNamespace>WingetRedirector.Server</RootNamespace>

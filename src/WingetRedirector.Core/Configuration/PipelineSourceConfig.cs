@@ -6,7 +6,7 @@ public sealed class PipelineSourceConfig
 
     public string? TenantId { get; set; }
 
-    public required string Project { get; set; }
+    public string Project { get; set; } = string.Empty;
 
     public int DefinitionId { get; set; }
 
@@ -16,7 +16,7 @@ public sealed class PipelineSourceConfig
 
     public int? BuildsCount { get; set; }
 
-    public required string ManifestArtifactName { get; set; }
+    public string ManifestArtifactName { get; set; } = string.Empty;
 
     public string ManifestRootPath { get; set; } = "/";
 

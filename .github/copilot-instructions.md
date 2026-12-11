@@ -10,14 +10,16 @@
 
 ## Architecture & Conventions
 - **`src/WingetRedirector.Core`**:
-  - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth), `ExtendedBuildHttpClient` (ADO artifact location `1db06c96-014e-44e1-ac91-90b2d4b3e984` + SAS redirect handling + `Container` zip fallback), `AdoFeedClient` (Azure Artifacts `NuGet`, `Npm`, `PyPi`, `Cargo` feed discovery/streaming + SAS redirect handling), and `FeedArchiveHelper` (`ZipArchive` + `System.Formats.Tar.TarReader`).
+  - `IsAotCompatible` + `EnableConfigurationBindingGenerator` + `CsWin32` (`NativeMethods.txt`) + `Vecc.YamlDotNet.Analyzers.StaticGenerator`.
+  - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth), `AdoArtifactClient` (direct `HttpClient` REST client for `_apis/build/...` with `AdoJsonContext`, SAS redirect `Authorization` stripping, and `Container` zip fallback), `AdoFeedClient` (Azure Artifacts `NuGet`, `Npm`, `PyPi`, `Cargo` feed discovery/streaming + SAS redirect handling), and `FeedArchiveHelper` (`ZipArchive` + `System.Formats.Tar.TarReader`).
   - `Inspection/`: Pluggable `IInstallerMetadataInspector` implementations (`MsixMetadataInspector`, `MsiMetadataInspector` via CsWin32 `msi.dll`, `PeMetadataInspector`, `ZipMetadataInspector`) and `DeterministicZipBuilder` (uses `System.IO.Pipelines.Pipe` + fixed timestamps so inspected hashes match streamed HTTP zip downloads byte-for-byte).
-  - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata; binaries are never persisted long-term.
-  - `Catalog/`: `CatalogService`, `FeedCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` + WinGet REST JSON), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
+  - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata via `CacheJsonContext`; binaries are never persisted long-term.
+  - `Catalog/`: `CatalogService`, `FeedCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` `WinGetYamlStaticContext` + `WinGetJsonContext`), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
+  - `Win32TrayHost.cs`: Pure Win32 system-tray icon, popup menu, clipboard, icon loader, and message dialogs (no WinForms dependency).
 - **`src/WingetRedirector.Server`**:
   - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).
-  - Built as `OutputType=Exe` so terminal invocations (`--version`, `--help`, `--console`, detached `--tray` startup) natively block and wire stdio; `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
+  - Built as `OutputType=Exe` with `PublishAot=true`, `EnableRequestDelegateGenerator`, and `WebApplication.CreateSlimBuilder` + `UseKestrelHttpsConfiguration()`, so terminal invocations (`--version`, `--help`, `--console`, detached `--tray` startup) natively block and wire stdio; `Program.cs` hosts Kestrel on loopback (`127.0.0.1` / `[::1]`) with `TrayApplicationContext` by default, or foreground console when `--console` is passed.
 - **`src/WingetRedirector.Tray`**:
-  - Minimal `OutputType=WinExe` GUI launcher that spawns `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
+  - Minimal `OutputType=WinExe` Native AOT GUI launcher (`PublishAot=true`, `InvariantGlobalization=true`) that spawns `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
 - **`packaging/`**:
-  - `Package.appxmanifest.in`, `Generate-MsixAssets.ps1`, `Assets/*.png`, and `New-MsixPackage.ps1` (`makepri` + `makeappx pack` + `makeappx bundle`) producing `win-x64`/`win-arm64` `.msix` packages and `.msixbundle` with `wlr.exe` App Execution Alias and opt-in `windows.startupTask`.
+  - `Package.appxmanifest.in`, `Generate-MsixAssets.ps1`, `Assets/*.png`, and `New-MsixPackage.ps1` (`makepri` + `makeappx pack` + `makeappx bundle`) producing `win-x64`/`win-arm64` `.msix` packages (bundling Native AOT exes and adjacent native DLLs such as `msalruntime*.dll`) and `.msixbundle` with `wlr.exe` App Execution Alias and opt-in `windows.startupTask`.

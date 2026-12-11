@@ -281,7 +281,7 @@ public sealed class ExpectedReturnCodeDto
     public long InstallerReturnCode { get; set; }
 
     [JsonPropertyName("ReturnResponse")]
-    public required string ReturnResponse { get; set; }
+    public string ReturnResponse { get; set; } = string.Empty;
 
     [JsonPropertyName("ReturnResponseUrl")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -310,7 +310,7 @@ public sealed class DependenciesDto
 public sealed class PackageDependencyDto
 {
     [JsonPropertyName("PackageIdentifier")]
-    public required string PackageIdentifier { get; set; }
+    public string PackageIdentifier { get; set; } = string.Empty;
 
     [JsonPropertyName("MinimumVersion")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -341,7 +341,7 @@ public sealed class AppsAndFeaturesEntryDto
 
     [JsonPropertyName("InstallerType")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? InstallerType { get; init; }
+    public string? InstallerType { get; set; }
 }
 
 public sealed class NestedInstallerFileDto

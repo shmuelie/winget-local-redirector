@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Broker;
-using Microsoft.VisualStudio.Services.Client;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -28,6 +27,10 @@ internal sealed class BrokerAdoTokenProvider(
     IParentWindowProvider windowProvider,
     ILogger<BrokerAdoTokenProvider> logger) : IAdoTokenProvider
 {
+    // Azure DevOps first-party Visual Studio/ADO client ID and resource scope (matches VssAadSettings).
+    private const string AdoClientId = "872cd9fa-d31f-45e0-9eab-6e460a02d1f1";
+    private static readonly string[] AdoScopes = ["499b84ac-1321-427f-aa17-267ca6975798/.default"];
+
     private readonly ConcurrentDictionary<string, IPublicClientApplication> _apps = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, AuthenticationResult> _cachedResults = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
@@ -56,7 +59,7 @@ internal sealed class BrokerAdoTokenProvider(
             try
             {
                 result = await app
-                    .AcquireTokenSilent(VssAadSettings.DefaultScopes, PublicClientApplication.OperatingSystemAccount)
+                    .AcquireTokenSilent(AdoScopes, PublicClientApplication.OperatingSystemAccount)
                     .ExecuteAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -101,7 +104,7 @@ internal sealed class BrokerAdoTokenProvider(
 
     private Task<AuthenticationResult> AcquireInteractiveAsync(IPublicClientApplication app, CancellationToken cancellationToken)
     {
-        AcquireTokenInteractiveParameterBuilder builder = app.AcquireTokenInteractive(VssAadSettings.DefaultScopes);
+        AcquireTokenInteractiveParameterBuilder builder = app.AcquireTokenInteractive(AdoScopes);
         nint hwnd = windowProvider.GetParentWindowHandle();
         if (hwnd != nint.Zero)
         {
@@ -116,7 +119,7 @@ internal sealed class BrokerAdoTokenProvider(
         return _apps.GetOrAdd(tenantId, static key =>
         {
             PublicClientApplicationBuilder builder = PublicClientApplicationBuilder
-                .Create(VssAadSettings.Client)
+                .Create(AdoClientId)
                 .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows)
                 {
                     ListOperatingSystemAccounts = true,

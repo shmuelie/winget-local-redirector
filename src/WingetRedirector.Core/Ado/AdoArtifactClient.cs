@@ -2,23 +2,46 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
-using Microsoft.TeamFoundation.Build.WebApi;
-using Microsoft.VisualStudio.Services.Common;
-using Microsoft.VisualStudio.Services.OAuth;
-using Microsoft.VisualStudio.Services.WebApi;
 
 namespace WingetRedirector.Core.Ado;
 
-internal sealed class AdoArtifactClient(
-    IAdoTokenProvider tokenProvider,
-    ILogger<AdoArtifactClient> logger,
-    HttpMessageHandler? downloadHandler = null,
-    Func<AdoOrgContext, string, int, string, CancellationToken, Task<bool>>? verifyArtifactAccessAsync = null) : IAdoArtifactClient, IDisposable
+internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 {
-    private readonly HttpClient _downloadClient = downloadHandler is null ? new HttpClient() : new HttpClient(downloadHandler, disposeHandler: false);
+    private readonly IAdoTokenProvider _tokenProvider;
+    private readonly ILogger<AdoArtifactClient> _logger;
+    private readonly HttpClient _httpClient;
+    private readonly bool _ownsHandler;
+    private readonly HttpMessageHandler? _handler;
+    private readonly Func<AdoOrgContext, string, int, string, CancellationToken, Task<bool>>? _verifyArtifactAccessAsync;
     private readonly ConcurrentDictionary<string, CachedContainerArchive> _containerCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _containerLocks = new(StringComparer.Ordinal);
+
+    public AdoArtifactClient(
+        IAdoTokenProvider tokenProvider,
+        ILogger<AdoArtifactClient> logger,
+        HttpMessageHandler? downloadHandler = null,
+        Func<AdoOrgContext, string, int, string, CancellationToken, Task<bool>>? verifyArtifactAccessAsync = null)
+    {
+        _tokenProvider = tokenProvider;
+        _logger = logger;
+        _verifyArtifactAccessAsync = verifyArtifactAccessAsync;
+
+        if (downloadHandler is null)
+        {
+            _handler = new HttpClientHandler { AllowAutoRedirect = false };
+            _httpClient = new HttpClient(_handler, disposeHandler: false);
+            _ownsHandler = true;
+        }
+        else
+        {
+            _httpClient = new HttpClient(downloadHandler, disposeHandler: false);
+            _ownsHandler = false;
+        }
+    }
 
     public async Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
         AdoOrgContext org,
@@ -28,21 +51,29 @@ internal sealed class AdoArtifactClient(
         int top,
         CancellationToken cancellationToken = default)
     {
-        return await ExecuteWithRefreshAsync(org, async (client, ct) =>
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={definitionId}&resultFilter=succeeded&$top={Math.Max(1, top)}&queryOrder=finishTimeDescending&api-version=7.1");
+        string? normalizedBranch = NormalizeBranch(branchName);
+        if (!string.IsNullOrWhiteSpace(normalizedBranch))
         {
-            List<Build> builds = await client.GetBuildsAsync(
-                project: project,
-                definitions: [definitionId],
-                branchName: NormalizeBranch(branchName),
-                resultFilter: BuildResult.Succeeded,
-                top: top,
-                queryOrder: BuildQueryOrder.FinishTimeDescending,
-                cancellationToken: ct).ConfigureAwait(false);
+            url.Append($"&branchName={Uri.EscapeDataString(normalizedBranch)}");
+        }
 
-            return builds
-                .Select(b => new AdoBuildInfo(b.Id, b.BuildNumber, b.FinishTime, b.SourceBranch))
-                .ToList();
-        }, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            url.ToString(),
+            HttpCompletionOption.ResponseContentRead,
+            acceptHeader: "application/json",
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        AdoBuildsResponse? parsed = await response.Content
+            .ReadFromJsonAsync(AdoJsonContext.Default.AdoBuildsResponse, cancellationToken)
+            .ConfigureAwait(false);
+
+        return parsed?.Value?
+            .Select(b => new AdoBuildInfo(b.Id, b.BuildNumber ?? b.Id.ToString(), b.FinishTime, b.SourceBranch))
+            .ToList() ?? [];
     }
 
     public async Task<AdoArtifactDescriptor?> GetArtifactAsync(
@@ -52,28 +83,37 @@ internal sealed class AdoArtifactClient(
         string artifactName,
         CancellationToken cancellationToken = default)
     {
-        return await ExecuteWithRefreshAsync(org, async (client, ct) =>
-        {
-            try
-            {
-                BuildArtifact artifact = await client.GetArtifactAsync(project, buildId, artifactName, cancellationToken: ct)
-                    .ConfigureAwait(false);
-                if (artifact is null)
-                {
-                    return null;
-                }
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+        string url = $"{baseUrl}/_apis/build/builds/{buildId}/artifacts?artifactName={Uri.EscapeDataString(artifactName)}&api-version=7.1";
 
-                return new AdoArtifactDescriptor(
-                    artifact.Name,
-                    artifact.Resource?.Type,
-                    artifact.Resource?.Data,
-                    artifact.Resource?.DownloadUrl);
-            }
-            catch (ArtifactNotFoundException)
-            {
-                return null;
-            }
-        }, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            url,
+            HttpCompletionOption.ResponseContentRead,
+            acceptHeader: "application/json",
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+
+        AdoArtifactDto? artifact = await response.Content
+            .ReadFromJsonAsync(AdoJsonContext.Default.AdoArtifactDto, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (artifact is null || string.IsNullOrWhiteSpace(artifact.Name))
+        {
+            return null;
+        }
+
+        return new AdoArtifactDescriptor(
+            artifact.Name,
+            artifact.Resource?.Type,
+            artifact.Resource?.Data,
+            artifact.Resource?.DownloadUrl);
     }
 
     public async Task<IReadOnlyList<AdoArtifactDescriptor>> ListArtifactsAsync(
@@ -82,20 +122,30 @@ internal sealed class AdoArtifactClient(
         int buildId,
         CancellationToken cancellationToken = default)
     {
-        return await ExecuteWithRefreshAsync(org, async (client, ct) =>
-        {
-            List<BuildArtifact> artifacts = await client.GetArtifactsAsync(project, buildId, cancellationToken: ct)
-                .ConfigureAwait(false);
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+        string url = $"{baseUrl}/_apis/build/builds/{buildId}/artifacts?api-version=7.1";
 
-            return artifacts
-                .Where(a => !string.Equals(a.Resource?.Type, "SymbolRequest", StringComparison.OrdinalIgnoreCase))
-                .Select(a => new AdoArtifactDescriptor(
-                    a.Name,
-                    a.Resource?.Type,
-                    a.Resource?.Data,
-                    a.Resource?.DownloadUrl))
-                .ToList();
-        }, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            url,
+            HttpCompletionOption.ResponseContentRead,
+            acceptHeader: "application/json",
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        AdoArtifactsListResponse? parsed = await response.Content
+            .ReadFromJsonAsync(AdoJsonContext.Default.AdoArtifactsListResponse, cancellationToken)
+            .ConfigureAwait(false);
+
+        return parsed?.Value?
+            .Where(a => !string.IsNullOrWhiteSpace(a.Name)
+                && !string.Equals(a.Resource?.Type, "SymbolRequest", StringComparison.OrdinalIgnoreCase))
+            .Select(a => new AdoArtifactDescriptor(
+                a.Name!,
+                a.Resource?.Type,
+                a.Resource?.Data,
+                a.Resource?.DownloadUrl))
+            .ToList() ?? [];
     }
 
     public async Task<IReadOnlyList<AdoArtifactFileEntry>> ListArtifactFilesAsync(
@@ -108,15 +158,25 @@ internal sealed class AdoArtifactClient(
         if (!string.IsNullOrWhiteSpace(artifact.FileId) &&
             !string.Equals(artifact.Type, "Container", StringComparison.OrdinalIgnoreCase))
         {
-            return await ExecuteWithRefreshAsync(org, async (client, ct) =>
-            {
-                List<BuildArtifactFile> files = await client.GetFilesAsync(project, buildId, artifact.Name, artifact.FileId!, ct)
-                    .ConfigureAwait(false);
-                return files
-                    .Where(f => !string.IsNullOrWhiteSpace(f.Path))
-                    .Select(f => new AdoArtifactFileEntry(NormalizeArtifactPath(f.Path!), f.Blob?.Id, f.Blob?.Size))
-                    .ToList();
-            }, cancellationToken).ConfigureAwait(false);
+            string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+            string url = $"{baseUrl}/_apis/build/builds/{buildId}/artifacts?artifactName={Uri.EscapeDataString(artifact.Name)}&fileId={Uri.EscapeDataString(artifact.FileId)}&fileName=&api-version=7.1";
+
+            using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+                org,
+                url,
+                HttpCompletionOption.ResponseContentRead,
+                acceptHeader: "application/json",
+                cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            AdoBuildArtifactFilesResponse? parsed = await response.Content
+                .ReadFromJsonAsync(AdoJsonContext.Default.AdoBuildArtifactFilesResponse, cancellationToken)
+                .ConfigureAwait(false);
+
+            return parsed?.Items?
+                .Where(f => !string.IsNullOrWhiteSpace(f.Path))
+                .Select(f => new AdoArtifactFileEntry(NormalizeArtifactPath(f.Path!), f.Blob?.Id, f.Blob?.Size))
+                .ToList() ?? [];
         }
 
         // Classic Container artifacts do not expose a PipelineArtifact fileId manifest; share a short-lived leased zip.
@@ -144,18 +204,36 @@ internal sealed class AdoArtifactClient(
         if (!string.IsNullOrWhiteSpace(artifact.FileId) &&
             !string.Equals(artifact.Type, "Container", StringComparison.OrdinalIgnoreCase))
         {
-            return await ExecuteWithRefreshAsync(org, async (client, ct) =>
-            {
-                (Stream stream, long? contentLength) = await client.GetFileStreamAsync(
-                    project,
-                    buildId,
-                    artifact.Name,
-                    file.BlobId ?? artifact.FileId!,
-                    file.Path,
-                    ct).ConfigureAwait(false);
+            string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+            string fileId = file.BlobId ?? artifact.FileId!;
+            string url = $"{baseUrl}/_apis/build/builds/{buildId}/artifacts?artifactName={Uri.EscapeDataString(artifact.Name)}&fileId={Uri.EscapeDataString(fileId)}&fileName={Uri.EscapeDataString(file.Path)}&api-version=7.1";
 
-                return new AdoFileStreamResult(stream, contentLength ?? file.Size);
-            }, cancellationToken).ConfigureAwait(false);
+            HttpResponseMessage response = await SendAuthenticatedGetAsync(
+                org,
+                url,
+                HttpCompletionOption.ResponseHeadersRead,
+                acceptHeader: "application/octet-stream",
+                cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                response.EnsureSuccessStatusCode();
+                long? length = response.Content.Headers.ContentLength ?? file.Size;
+                Stream rawStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+                if (response.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase))
+                {
+                    Stream decompressed = new GZipStream(rawStream, CompressionMode.Decompress);
+                    return new AdoFileStreamResult(new ResponseOwnedStream(decompressed, response), null);
+                }
+
+                return new AdoFileStreamResult(new ResponseOwnedStream(rawStream, response), length);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(artifact.DownloadUrl))
@@ -195,8 +273,8 @@ internal sealed class AdoArtifactClient(
         AdoArtifactDescriptor artifact,
         CancellationToken cancellationToken)
     {
-        string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
-        string tokenKey = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))[..12];
+        string token = await _tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
+        string tokenKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)))[..12];
         string key = $"container|{org.OrganizationUrl}|{org.TenantId}|{tokenKey}|{project}|{buildId}|{artifact.Name}";
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -250,14 +328,97 @@ internal sealed class AdoArtifactClient(
         string artifactName,
         CancellationToken cancellationToken)
     {
-        bool allowed = verifyArtifactAccessAsync is not null
-            ? await verifyArtifactAccessAsync(org, project, buildId, artifactName, cancellationToken).ConfigureAwait(false)
+        bool allowed = _verifyArtifactAccessAsync is not null
+            ? await _verifyArtifactAccessAsync(org, project, buildId, artifactName, cancellationToken).ConfigureAwait(false)
             : await GetArtifactAsync(org, project, buildId, artifactName, cancellationToken).ConfigureAwait(false) is not null;
 
         if (!allowed)
         {
             throw new FileNotFoundException($"Artifact '{artifactName}' of build {buildId} is no longer accessible.");
         }
+    }
+
+    private async Task<string> DownloadArchiveToTempAsync(AdoOrgContext org, string downloadUrl, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            downloadUrl,
+            HttpCompletionOption.ResponseHeadersRead,
+            acceptHeader: null,
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        string zipPath = Path.Combine(Path.GetTempPath(), $"winget-redirector-{Guid.NewGuid():N}.zip");
+        try
+        {
+            await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using FileStream file = new(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            return zipPath;
+        }
+        catch
+        {
+            TryDelete(zipPath);
+            throw;
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAuthenticatedGetAsync(
+        AdoOrgContext org,
+        string url,
+        HttpCompletionOption completionOption,
+        string? acceptHeader,
+        CancellationToken cancellationToken)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            string token = await _tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
+            string currentUrl = url;
+            bool sendBearer = true;
+
+            for (int redirectHop = 0; redirectHop < 5; redirectHop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+                if (sendBearer && IsAdoHost(currentUrl))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                }
+
+                if (!string.IsNullOrWhiteSpace(acceptHeader))
+                {
+                    request.Headers.Accept.ParseAdd(acceptHeader);
+                }
+
+                HttpResponseMessage response = await _httpClient.SendAsync(request, completionOption, cancellationToken).ConfigureAwait(false);
+
+                if (attempt == 0 && (response.StatusCode == HttpStatusCode.Unauthorized || IsSignInRedirect(response)))
+                {
+                    response.Dispose();
+                    _logger.LogWarning("ADO request returned {StatusCode} for {Org}; refreshing WAM token.", response.StatusCode, org.OrganizationUrl);
+                    _tokenProvider.Invalidate(org.TenantId);
+                    goto RetryLoop;
+                }
+
+                if (IsRedirect(response.StatusCode) && response.Headers.Location is Uri location)
+                {
+                    Uri currentUri = new(currentUrl, UriKind.Absolute);
+                    Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    // Drop Authorization header when following cross-host redirects to SAS blob storage.
+                    sendBearer = string.Equals(currentUri.Host, nextUri.Host, StringComparison.OrdinalIgnoreCase) && IsAdoHost(nextUri);
+                    currentUrl = nextUri.ToString();
+                    response.Dispose();
+                    continue;
+                }
+
+                return response;
+            }
+
+            throw new HttpRequestException($"Too many redirects accessing Azure DevOps URL '{url}'.");
+
+        RetryLoop:;
+        }
+
+        throw new InvalidOperationException($"Unreachable retry termination for {org.OrganizationUrl}.");
     }
 
     private void PruneExpiredContainers(DateTimeOffset now)
@@ -271,70 +432,66 @@ internal sealed class AdoArtifactClient(
         }
     }
 
-    private async Task<T> ExecuteWithRefreshAsync<T>(
-        AdoOrgContext org,
-        Func<ExtendedBuildHttpClient, CancellationToken, Task<T>> action,
-        CancellationToken cancellationToken)
-    {
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
-            using var connection = new VssConnection(new Uri(org.OrganizationUrl), new VssOAuthAccessTokenCredential(token));
-            using ExtendedBuildHttpClient client = await connection.GetClientAsync<ExtendedBuildHttpClient>(cancellationToken).ConfigureAwait(false);
+    private static string BuildProjectApiBase(string organizationUrl, string project)
+        => $"{organizationUrl.TrimEnd('/')}/{Uri.EscapeDataString(project.Trim())}";
 
-            try
-            {
-                return await action(client, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (attempt == 0 && IsAuthFailure(ex))
-            {
-                logger.LogWarning(ex, "ADO request failed with auth error for {Org}; refreshing WAM token.", org.OrganizationUrl);
-                tokenProvider.Invalidate(org.TenantId);
-            }
+    private static bool IsAdoHost(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && IsAdoHost(uri);
+
+    private static bool IsAdoHost(Uri uri)
+        => uri.Host.EndsWith(".dev.azure.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("dev.azure.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.EndsWith(".visualstudio.com", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRedirect(HttpStatusCode statusCode)
+        => statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
+    private static bool IsSignInRedirect(HttpResponseMessage response)
+    {
+        if (response.StatusCode != HttpStatusCode.Found || response.Headers.Location is not Uri loc)
+        {
+            return false;
         }
 
-        throw new InvalidOperationException($"Unreachable retry termination for {org.OrganizationUrl}.");
+        return loc.Host.Contains("login.microsoftonline.com", StringComparison.OrdinalIgnoreCase)
+            || loc.AbsolutePath.Contains("_signin", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<string> DownloadArchiveToTempAsync(AdoOrgContext org, string downloadUrl, CancellationToken cancellationToken)
+    private static string? NormalizeBranch(string? branch)
     {
-        for (int attempt = 0; attempt < 2; attempt++)
+        if (string.IsNullOrWhiteSpace(branch))
         {
-            string token = await tokenProvider.GetAccessTokenAsync(org.TenantId, cancellationToken).ConfigureAwait(false);
-            using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-            using HttpResponseMessage response = await _downloadClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            if (attempt == 0 && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Found)
-            {
-                logger.LogWarning("Container archive download returned {StatusCode} for {Org}; refreshing WAM token.", response.StatusCode, org.OrganizationUrl);
-                tokenProvider.Invalidate(org.TenantId);
-                continue;
-            }
-
-            response.EnsureSuccessStatusCode();
-
-            string zipPath = Path.Combine(Path.GetTempPath(), $"winget-redirector-{Guid.NewGuid():N}.zip");
-            try
-            {
-                await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                await using FileStream file = new(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-                return zipPath;
-            }
-            catch
-            {
-                TryDelete(zipPath);
-                throw;
-            }
+            return null;
         }
 
-        throw new InvalidOperationException($"Unreachable retry termination downloading container archive from {org.OrganizationUrl}.");
+        return branch.StartsWith("refs/", StringComparison.OrdinalIgnoreCase) ? branch : $"refs/heads/{branch}";
+    }
+
+    private static string NormalizeArtifactPath(string path)
+    {
+        string normalized = path.Replace('\\', '/');
+        return normalized.StartsWith('/') ? normalized : "/" + normalized;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public void Dispose()
     {
-        _downloadClient.Dispose();
+        _httpClient.Dispose();
+        if (_ownsHandler)
+        {
+            _handler?.Dispose();
+        }
+
         foreach (CachedContainerArchive cached in _containerCache.Values)
         {
             cached.MarkEvicted();
@@ -412,32 +569,22 @@ internal sealed class AdoArtifactClient(
         }
     }
 
-    private static bool IsAuthFailure(Exception ex)
-        => ex is VssUnauthorizedException
-            || (ex is VssServiceResponseException resp && resp.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Found)
-            || (ex is HttpRequestException http && http.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Found);
-
-    private static string? NormalizeBranch(string? branch)
+    private sealed class ResponseOwnedStream(Stream innerStream, HttpResponseMessage response) : DelegatingStream(innerStream)
     {
-        if (string.IsNullOrWhiteSpace(branch))
+        protected override void Dispose(bool disposing)
         {
-            return null;
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                response.Dispose();
+            }
         }
 
-        return branch.StartsWith("refs/", StringComparison.OrdinalIgnoreCase) ? branch : $"refs/heads/{branch}";
-    }
-
-    private static string NormalizeArtifactPath(string path)
-    {
-        string normalized = path.Replace('\\', '/');
-        return normalized.StartsWith('/') ? normalized : "/" + normalized;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try { File.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+            response.Dispose();
+        }
     }
 
     private sealed class ZipArchiveOwnedStream(Stream innerStream, ZipArchive archive, ContainerArchiveLease lease) : DelegatingStream(innerStream)

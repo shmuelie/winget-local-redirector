@@ -32,7 +32,7 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
 ## Cutting a Release
 1. Update `CHANGELOG.md` (move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`).
 2. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
-3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes self-contained single-file `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, `SHA256SUMS.txt`, and build provenance attestations.
+3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, `SHA256SUMS.txt`, and build provenance attestations.
 
 ## Configuration Example
 Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu):

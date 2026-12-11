@@ -85,7 +85,7 @@ public sealed class WinGetEndpointIntegrationTests
         SynchronizationContext? previous = SynchronizationContext.Current;
         try
         {
-            SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
+            SynchronizationContext.SetSynchronizationContext(new ThrowingSynchronizationContext());
             Program.ShutdownTrayHost(app);
             Assert.Null(SynchronizationContext.Current);
         }
@@ -93,6 +93,12 @@ public sealed class WinGetEndpointIntegrationTests
         {
             SynchronizationContext.SetSynchronizationContext(previous);
         }
+    }
+
+    private sealed class ThrowingSynchronizationContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+            => throw new InvalidOperationException("Teardown should not post back to the exited UI SynchronizationContext.");
     }
 
     [Fact]
@@ -1402,10 +1408,18 @@ public sealed class WinGetEndpointIntegrationTests
     [Fact]
     public void TrayApplicationContext_LoadAppIcon_LoadsEmbeddedIcon()
     {
-        using System.Drawing.Icon? icon = TrayApplicationContext.LoadAppIcon();
-        Assert.NotNull(icon);
-        Assert.True(icon!.Width > 0);
-        Assert.True(icon.Height > 0);
+        bool loaded = TrayApplicationContext.TryLoadAppIconHandle(out nint handle, out int width, out int height);
+        try
+        {
+            Assert.True(loaded);
+            Assert.NotEqual(nint.Zero, handle);
+            Assert.True(width > 0);
+            Assert.True(height > 0);
+        }
+        finally
+        {
+            WingetRedirector.Core.Win32IconLoader.Destroy(handle);
+        }
     }
 
     private sealed class StubTokenProvider : IAdoTokenProvider

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace WingetRedirector.Core.Configuration;
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<FeedProtocol>))]
 public enum FeedProtocol
 {
     Auto = 0,
@@ -14,7 +14,7 @@ public enum FeedProtocol
 
 public sealed class FeedPackageConfig
 {
-    public required string PackageIdentifier { get; set; }
+    public string PackageIdentifier { get; set; } = string.Empty;
 
     public string? PackageName { get; set; }
 
@@ -44,9 +44,9 @@ public sealed class FeedPackageConfig
 
     public string? Project { get; set; }
 
-    public required string Feed { get; set; }
+    public string Feed { get; set; } = string.Empty;
 
-    public required string FeedPackageName { get; set; }
+    public string FeedPackageName { get; set; } = string.Empty;
 
     public FeedProtocol Protocol { get; set; } = FeedProtocol.Auto;
 

@@ -4,7 +4,7 @@ namespace WingetRedirector.Core.Configuration;
 
 public sealed class InstallerMappingConfig
 {
-    public required string ArtifactName { get; set; }
+    public string ArtifactName { get; set; } = string.Empty;
 
     public string? FilePath { get; set; }
 
@@ -69,7 +69,7 @@ public sealed class InstallerMappingConfig
 
 public sealed class NestedInstallerFileConfig
 {
-    public required string RelativeFilePath { get; set; }
+    public string RelativeFilePath { get; set; } = string.Empty;
 
     public string? PortableCommandAlias { get; set; }
 }

@@ -2,22 +2,30 @@ using System.Diagnostics;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
+using WingetRedirector.Core;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Server;
 
-internal sealed class TrayApplicationContext : ApplicationContext
+internal sealed class TrayApplicationContext : IDisposable
 {
+    private const int MenuStatus = 1;
+    private const int MenuCopyCommand = 2;
+    private const int MenuSignIn = 3;
+    private const int MenuOpenConfig = 4;
+    private const int MenuOpenLogs = 5;
+    private const int MenuRefreshBuilds = 6;
+    private const int MenuClearCache = 7;
+    private const int MenuExit = 8;
+
     private readonly WebApplication _app;
-    private readonly Form _ownerForm;
-    private readonly Icon? _ownedTrayIcon;
-    private readonly NotifyIcon _notifyIcon;
-    private readonly ToolStripMenuItem _statusItem;
     private readonly ILogger<TrayApplicationContext> _logger;
     private readonly string _userConfigPath;
     private readonly string _logFilePath;
+    private readonly nint _ownedIconHandle;
+    private readonly Win32TrayHost _trayHost;
 
     public TrayApplicationContext(
         WebApplication app,
@@ -30,72 +38,85 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _logFilePath = logFilePath;
         _logger = app.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
 
-        _ownerForm = new Form
-        {
-            ShowInTaskbar = false,
-            WindowState = FormWindowState.Minimized,
-            FormBorderStyle = FormBorderStyle.FixedToolWindow,
-            Opacity = 0,
-        };
-        _ = _ownerForm.Handle;
-        windowProvider.SetWindowHandle(_ownerForm.Handle);
-
-        _ownedTrayIcon = LoadAppIcon();
-        Icon trayIcon = _ownedTrayIcon ?? SystemIcons.Application;
-        _ownerForm.Icon = trayIcon;
+        _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
 
         string serverUrl = ResolveDisplayServerUrl();
-
-        _statusItem = new ToolStripMenuItem($"v{Program.AppVersion} | Listening on {serverUrl}") { Enabled = false };
-
-        var menu = new ContextMenuStrip();
-        menu.Items.Add(_statusItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Copy 'winget source add' Command", null, (_, _) => CopyWinGetSourceAddCommand());
-        menu.Items.Add("Sign In / Refresh ADO Credentials", null, async (_, _) => await SignInAsync().ConfigureAwait(false));
-        menu.Items.Add("Open User Config", null, (_, _) => OpenUserConfig());
-        menu.Items.Add("Open Logs", null, (_, _) => OpenLogs());
-        menu.Items.Add("Refresh Build List", null, (_, _) => RefreshBuildList());
-        menu.Items.Add("Clear Metadata Cache", null, (_, _) => ClearMetadataCache());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => ExitApplication());
-
-        menu.Opening += (_, _) => UpdateStatusLabel();
-
         string trayTitle = $"WinGet Local Redirector ({serverUrl})";
-        if (trayTitle.Length > 63)
+        if (trayTitle.Length > 127)
         {
-            trayTitle = trayTitle[..63];
+            trayTitle = trayTitle[..127];
         }
 
-        _notifyIcon = new NotifyIcon
-        {
-            Icon = trayIcon,
-            Text = trayTitle,
-            ContextMenuStrip = menu,
-            Visible = true,
-        };
+        _trayHost = new Win32TrayHost(trayTitle, _ownedIconHandle, BuildMenuItems, HandleMenuCommand);
+        windowProvider.SetWindowHandle(_trayHost.WindowHandle);
     }
 
-    internal static Icon? LoadAppIcon()
+    public void RunMessageLoop() => _trayHost.RunMessageLoop();
+
+    internal static bool TryLoadAppIconHandle(out nint iconHandle, out int width, out int height)
     {
         using Stream? stream = typeof(TrayApplicationContext).Assembly
             .GetManifestResourceStream("WingetRedirector.Server.Assets.app.ico");
         if (stream is null)
         {
-            return null;
+            iconHandle = nint.Zero;
+            width = 0;
+            height = 0;
+            return false;
         }
 
-        return new Icon(stream, SystemInformation.SmallIconSize);
+        return Win32IconLoader.TryLoadFromIcoStream(stream, out iconHandle, out width, out height);
     }
 
-    private void UpdateStatusLabel()
+    private IReadOnlyList<TrayMenuItem> BuildMenuItems()
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
         int pkgCount = opts.Packages.Count + opts.FeedPackages.Count;
         int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count;
-        _statusItem.Text = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
+        string statusText = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
+
+        return
+        [
+            new TrayMenuItem(MenuStatus, statusText, IsEnabled: false),
+            new TrayMenuItem(0, null, IsSeparator: true),
+            new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add' Command"),
+            new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"),
+            new TrayMenuItem(MenuOpenConfig, "Open User Config"),
+            new TrayMenuItem(MenuOpenLogs, "Open Logs"),
+            new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"),
+            new TrayMenuItem(MenuClearCache, "Clear Metadata Cache"),
+            new TrayMenuItem(0, null, IsSeparator: true),
+            new TrayMenuItem(MenuExit, "Exit"),
+        ];
+    }
+
+    private void HandleMenuCommand(int commandId)
+    {
+        switch (commandId)
+        {
+            case MenuCopyCommand:
+                CopyWinGetSourceAddCommand();
+                break;
+            case MenuSignIn:
+                _ = SignInAsync();
+                break;
+            case MenuOpenConfig:
+                OpenUserConfig();
+                break;
+            case MenuOpenLogs:
+                OpenLogs();
+                break;
+            case MenuRefreshBuilds:
+                RefreshBuildList();
+                break;
+            case MenuClearCache:
+                ClearMetadataCache();
+                break;
+            case MenuExit:
+                ExitApplication();
+                break;
+        }
     }
 
     private void CopyWinGetSourceAddCommand()
@@ -105,8 +126,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         string cmd = string.IsNullOrEmpty(opts.CallerHeaderSecret)
             ? $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\""
             : $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\" --header \"{opts.CallerHeaderSecret}\"";
-        Clipboard.SetText(cmd);
-        _notifyIcon.ShowBalloonTip(2500, "WinGet Local Redirector", $"Copied command to clipboard:\n{cmd}", ToolTipIcon.Info);
+
+        if (Win32Clipboard.TrySetText(cmd))
+        {
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Copied command to clipboard:\n{cmd}", TrayBalloonSeverity.Info);
+        }
     }
 
     private string ResolveDisplayServerUrl()
@@ -139,15 +163,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 tokenProvider.Invalidate(tenant);
                 anyChanged = true;
-                _ = await tokenProvider.InteractiveSignInAsync(tenant).ConfigureAwait(true);
+                _ = await tokenProvider.InteractiveSignInAsync(tenant).ConfigureAwait(false);
             }
 
-            _notifyIcon.ShowBalloonTip(2500, "WinGet Local Redirector", "Azure DevOps sign-in succeeded.", ToolTipIcon.Info);
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", "Azure DevOps sign-in succeeded.", TrayBalloonSeverity.Info);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Azure DevOps interactive sign-in failed.");
-            _notifyIcon.ShowBalloonTip(4000, "WinGet Local Redirector", $"Sign-in failed: {ex.Message}", ToolTipIcon.Error);
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Sign-in failed: {ex.Message}", TrayBalloonSeverity.Error);
         }
         finally
         {
@@ -199,32 +223,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void RefreshBuildList()
     {
         _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
-        _notifyIcon.ShowBalloonTip(2000, "WinGet Local Redirector", "Build and artifact discovery cache refreshed.", ToolTipIcon.Info);
+        _trayHost.ShowBalloonTip("WinGet Local Redirector", "Build and artifact discovery cache refreshed.", TrayBalloonSeverity.Info);
     }
 
     private void ClearMetadataCache()
     {
         _app.Services.GetRequiredService<IMetadataCache>().Clear();
-        _notifyIcon.ShowBalloonTip(2000, "WinGet Local Redirector", "Metadata and SHA-256 cache cleared.", ToolTipIcon.Info);
+        _trayHost.ShowBalloonTip("WinGet Local Redirector", "Metadata and SHA-256 cache cleared.", TrayBalloonSeverity.Info);
     }
 
-    private void ExitApplication()
-    {
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _ownerForm.Dispose();
-        _ownedTrayIcon?.Dispose();
-        ExitThread();
-    }
+    private void ExitApplication() => _trayHost.RequestExit();
 
-    protected override void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (disposing)
-        {
-            _notifyIcon.Dispose();
-            _ownerForm.Dispose();
-            _ownedTrayIcon?.Dispose();
-        }
-        base.Dispose(disposing);
+        _trayHost.Dispose();
+        Win32IconLoader.Destroy(_ownedIconHandle);
     }
 }

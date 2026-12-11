@@ -83,7 +83,6 @@ public static class Program
             Console.SetError(TextWriter.Null);
         }
 
-        ApplicationConfiguration.Initialize();
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, TrayMutexName, out bool createdNew);
         if (!createdNew)
         {
@@ -93,11 +92,9 @@ public static class Program
                 return 0;
             }
 
-            MessageBox.Show(
+            Win32Dialogs.ShowInfo(
                 "WinGet Local Redirector is already running in the system tray.",
-                "WinGet Local Redirector",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+                "WinGet Local Redirector");
             return 0;
         }
 
@@ -111,7 +108,7 @@ public static class Program
             SignalStartupEvent(startupEventName);
 
             using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath, DefaultLogFilePath);
-            Application.Run(context);
+            context.RunMessageLoop();
             return 0;
         }
         catch (Exception ex)
@@ -120,11 +117,9 @@ public static class Program
             SignalStartupEvent(startupEventName);
             if (string.IsNullOrWhiteSpace(startupEventName))
             {
-                MessageBox.Show(
+                Win32Dialogs.ShowError(
                     $"WinGet Local Redirector failed to start:\n\n{ex.Message}\n\nSee log: {DefaultLogFilePath}",
-                    "WinGet Local Redirector",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                    "WinGet Local Redirector");
             }
             return 1;
         }
@@ -313,11 +308,12 @@ public static class Program
         Action<WebApplicationBuilder>? configureBuilder = null,
         bool suppressConsoleLogging = false)
     {
-        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             Args = args,
             ContentRootPath = AppContext.BaseDirectory,
         });
+        builder.WebHost.UseKestrelHttpsConfiguration();
 
         if (configureBuilder is null)
         {
@@ -339,6 +335,7 @@ public static class Program
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.PropertyNamingPolicy = null;
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, WinGetJsonContext.Default);
         });
 
         if (useTrayParentWindow)

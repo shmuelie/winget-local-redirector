@@ -71,11 +71,15 @@ jobs:
 
   publish:
     needs: validate
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        rid: [win-x64, win-arm64]
+        include:
+          - rid: win-x64
+            runner: windows-latest
+          - rid: win-arm64
+            runner: windows-11-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -83,7 +87,7 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Publish single-file self-contained server (${{ matrix.rid }})
+      - name: Publish Native AOT server and tray (${{ matrix.rid }})
         shell: pwsh
         run: |
           $version = '${{ needs.validate.outputs.version }}'
@@ -92,9 +96,6 @@ jobs:
           dotnet publish src/WingetRedirector.Server/WingetRedirector.Server.csproj `
             -c Release `
             -r $rid `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
             -o $outDir
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -102,27 +103,22 @@ jobs:
           dotnet publish src/WingetRedirector.Tray/WingetRedirector.Tray.csproj `
             -c Release `
             -r $rid `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:PublishTrimmed=true `
             -o $outDir
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          if ($rid -eq 'win-x64') {
-            $exe = Join-Path $outDir 'WingetRedirector.Server.exe'
-            $reported = $null
-            for ($attempt = 1; $attempt -le 3; $attempt++) {
-              Start-Sleep -Seconds 2
-              $reported = (& $exe --version)
-              if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($reported)) { break }
-            }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $reported = $reported.Trim()
-            Write-Host "Smoke check --version output: $reported"
-            if (-not $reported.StartsWith($version)) {
-              throw "Published exe version '$reported' does not start with '$version'."
-            }
+          $exe = Join-Path $outDir 'WingetRedirector.Server.exe'
+          $reported = $null
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            Start-Sleep -Seconds 2
+            $reported = (& $exe --version)
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($reported)) { break }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reported = $reported.Trim()
+          Write-Host "Smoke check --version output: $reported"
+          if (-not $reported.StartsWith($version)) {
+            throw "Published exe version '$reported' does not start with '$version'."
           }
 
           New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null

@@ -60,11 +60,6 @@ public interface IMetadataCache
 
 internal sealed class JsonFileMetadataCache : IMetadataCache
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-    };
-
     private readonly IOptionsMonitor<RedirectorOptions> _options;
     private readonly ILogger<JsonFileMetadataCache> _logger;
     private readonly ConcurrentDictionary<string, InspectedEntry> _inspected = new(StringComparer.Ordinal);
@@ -359,7 +354,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         {
             string json = File.ReadAllText(path);
             Dictionary<string, InspectedArtifactMetadata>? loaded =
-                JsonSerializer.Deserialize<Dictionary<string, InspectedArtifactMetadata>>(json, JsonOptions);
+                JsonSerializer.Deserialize(json, CacheJsonContext.Default.DictionaryStringInspectedArtifactMetadata);
             if (loaded is null)
             {
                 return;
@@ -401,7 +396,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
                     kvp => kvp.Value.Metadata,
                     StringComparer.Ordinal);
                 string tempPath = path + ".tmp";
-                File.WriteAllText(tempPath, JsonSerializer.Serialize(snapshot, JsonOptions));
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(snapshot, CacheJsonContext.Default.DictionaryStringInspectedArtifactMetadata));
                 File.Move(tempPath, path, overwrite: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

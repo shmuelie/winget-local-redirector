@@ -25,3 +25,15 @@ jobs:
         shell: pwsh
         run: ./packaging/New-MsixPackage.ps1 -Architecture x64 -OutputDirectory artifacts/msix-ci
 
+  validate-arm64:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - run: dotnet restore WingetLocalRedirector.slnx
+      - name: Validate Native AOT and MSIX packing (arm64)
+        shell: pwsh
+        run: ./packaging/New-MsixPackage.ps1 -Architecture arm64 -OutputDirectory artifacts/msix-ci
+

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Upgrade solution target framework (`net11.0-windows10.0.19041.0`), `global.json` SDK (`11.0.100`), Microsoft.AspNetCore/Extensions/Cryptography packages (`11.0.1`), and GitHub Actions workflows (`11.0.x`) to .NET 11.
+- Enable **Native AOT** (`<PublishAot>true</PublishAot>`) across `WingetRedirector.Server` and `WingetRedirector.Tray` (with `<IsAotCompatible>true</IsAotCompatible>` on `WingetRedirector.Core`):
+  - Replace the WinForms tray host (`NotifyIcon`, `ContextMenuStrip`, `Clipboard`, `MessageBox`, `Icon`) with pure Win32 P/Invoke (`CsWin32` + `Shell_NotifyIconW` `[LibraryImport]`) in `Win32TrayHost`.
+  - Replace `Microsoft.TeamFoundationServer.Client` / `VssConnection` (`Newtonsoft.Json`) with a direct `HttpClient` + source-generated `System.Text.Json` ADO Builds/Artifacts REST client (`AdoArtifactClient` + `AdoJsonContext`).
+  - Switch `System.Text.Json`, `YamlDotNet` (`Vecc.YamlDotNet.Analyzers.StaticGenerator` + `WinGetYamlStaticContext`), configuration binding (`EnableConfigurationBindingGenerator`), and Minimal APIs (`CreateSlimBuilder` + `EnableRequestDelegateGenerator`) to compile-time source generation.
+  - Update `packaging/New-MsixPackage.ps1`, `.github/workflows/ci.yml`, and `.github/workflows/release.yml` to publish Native AOT binaries with adjacent native runtime DLLs (`msalruntime*.dll`) and build `win-arm64` natively on `windows-11-arm`.
 
 ## [0.4.0] - 2026-12-10
 

@@ -8,7 +8,7 @@ public sealed class FeedSourceConfig
 
     public string? Project { get; set; }
 
-    public required string Feed { get; set; }
+    public string Feed { get; set; } = string.Empty;
 
     public FeedProtocol Protocol { get; set; } = FeedProtocol.Auto;
 

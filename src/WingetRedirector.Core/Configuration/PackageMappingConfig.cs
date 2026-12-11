@@ -9,7 +9,7 @@ public enum VersionSourceMode
 
 public sealed class PackageMappingConfig
 {
-    public required string PackageIdentifier { get; set; }
+    public string PackageIdentifier { get; set; } = string.Empty;
 
     public string? PackageName { get; set; }
 
@@ -37,7 +37,7 @@ public sealed class PackageMappingConfig
 
     public string? TenantId { get; set; }
 
-    public required string Project { get; set; }
+    public string Project { get; set; } = string.Empty;
 
     public int DefinitionId { get; set; }
 

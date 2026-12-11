@@ -106,11 +106,11 @@ foreach ($arch in $archs) {
     } else {
         $autoOut = Join-Path $resolvedOutput "publish\$rid"
         dotnet publish (Join-Path $PSScriptRoot '..\src\WingetRedirector.Server\WingetRedirector.Server.csproj') `
-            -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $autoOut | Out-Host
+            -c Release -r $rid -o $autoOut | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for Server ($rid)" }
 
         dotnet publish (Join-Path $PSScriptRoot '..\src\WingetRedirector.Tray\WingetRedirector.Tray.csproj') `
-            -c Release -r $rid --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o $autoOut | Out-Host
+            -c Release -r $rid -o $autoOut | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for Tray ($rid)" }
         $autoOut
     }
@@ -125,6 +125,10 @@ foreach ($arch in $archs) {
             throw "Required published file '$src' not found."
         }
         Copy-Item -LiteralPath $src -Destination (Join-Path $layoutDir $requiredFile) -Force
+    }
+
+    foreach ($dll in (Get-ChildItem -Path $publishDir -Filter '*.dll' -File)) {
+        Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $layoutDir $dll.Name) -Force
     }
 
     Copy-Item -Path (Join-Path $assetsDir '*.png') -Destination (Join-Path $layoutDir 'Assets') -Force

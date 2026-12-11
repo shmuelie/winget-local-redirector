@@ -57,9 +57,9 @@ public sealed class YamlInstallerTemplate
     public bool? ArchiveBinariesDependOnPath { get; init; }
 }
 
-public static class WinGetYamlManifestLoader
+public static partial class WinGetYamlManifestLoader
 {
-    private static readonly IDeserializer Deserializer = new DeserializerBuilder()
+    private static readonly IDeserializer Deserializer = new StaticDeserializerBuilder(new WinGetYamlStaticContext())
         .IgnoreUnmatchedProperties()
         .Build();
 
@@ -248,14 +248,14 @@ public static class WinGetYamlManifestLoader
             && dataElem.ValueKind == JsonValueKind.Object
             && dataElem.TryGetProperty("PackageIdentifier", out _))
         {
-            ManifestSingleResponseDto? single = JsonSerializer.Deserialize<ManifestSingleResponseDto>(jsonContent);
+            ManifestSingleResponseDto? single = JsonSerializer.Deserialize(jsonContent, WinGetJsonContext.Default.ManifestSingleResponseDto);
             packageManifest = single?.Data;
         }
         else if (doc.RootElement.TryGetProperty("PackageIdentifier", out _)
             && doc.RootElement.TryGetProperty("Versions", out JsonElement versionsElem)
             && versionsElem.ValueKind == JsonValueKind.Array)
         {
-            packageManifest = JsonSerializer.Deserialize<PackageManifestDto>(jsonContent);
+            packageManifest = JsonSerializer.Deserialize(jsonContent, WinGetJsonContext.Default.PackageManifestDto);
         }
         else
         {
@@ -374,7 +374,11 @@ public static class WinGetYamlManifestLoader
                     Architecture = raw.Architecture,
                     InstallerType = raw.InstallerType ?? doc.InstallerType,
                     NestedInstallerType = raw.NestedInstallerType ?? doc.NestedInstallerType,
-                    NestedInstallerFiles = raw.NestedInstallerFiles ?? doc.NestedInstallerFiles,
+                    NestedInstallerFiles = (raw.NestedInstallerFiles ?? doc.NestedInstallerFiles)?.ConvertAll(static f => new NestedInstallerFileDto
+                    {
+                        RelativeFilePath = f.RelativeFilePath ?? string.Empty,
+                        PortableCommandAlias = f.PortableCommandAlias,
+                    }),
                     Scope = raw.Scope ?? doc.Scope,
                     InstallerLocale = raw.InstallerLocale ?? doc.InstallerLocale,
                     Platform = raw.Platform ?? doc.Platform,
@@ -422,55 +426,72 @@ public static class WinGetYamlManifestLoader
 
     private static string? FirstNonEmpty(IEnumerable<string?> values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+}
 
-    private sealed class RawWinGetYaml : RawWinGetInstaller
-    {
-        public string? PackageIdentifier { get; set; }
-        public string? PackageVersion { get; set; }
-        public string? PackageLocale { get; set; }
-        public string? Publisher { get; set; }
-        public string? PublisherUrl { get; set; }
-        public string? PackageName { get; set; }
-        public string? PackageUrl { get; set; }
-        public string? License { get; set; }
-        public string? LicenseUrl { get; set; }
-        public string? ShortDescription { get; set; }
-        public string? Description { get; set; }
-        public string? Moniker { get; set; }
-        public List<string>? Tags { get; set; }
-        public string? ManifestType { get; set; }
-        public List<RawWinGetInstaller>? Installers { get; set; }
-    }
+[YamlStaticContext]
+[YamlSerializable(typeof(RawWinGetYaml))]
+[YamlSerializable(typeof(RawWinGetInstaller))]
+[YamlSerializable(typeof(RawNestedInstallerFile))]
+[YamlSerializable(typeof(InstallerSwitchesDto))]
+[YamlSerializable(typeof(ExpectedReturnCodeDto))]
+[YamlSerializable(typeof(AppsAndFeaturesEntryDto))]
+[YamlSerializable(typeof(DependenciesDto))]
+[YamlSerializable(typeof(PackageDependencyDto))]
+public sealed partial class WinGetYamlStaticContext : StaticContext;
 
-    private class RawWinGetInstaller
-    {
-        public string? InstallerUrl { get; set; }
-        public string? InstallerSha256 { get; set; }
-        public string? SignatureSha256 { get; set; }
-        public string? Architecture { get; set; }
-        public string? InstallerType { get; set; }
-        public string? NestedInstallerType { get; set; }
-        public List<NestedInstallerFileDto>? NestedInstallerFiles { get; set; }
-        public string? Scope { get; set; }
-        public string? InstallerLocale { get; set; }
-        public List<string>? Platform { get; set; }
-        public string? MinimumOSVersion { get; set; }
-        public List<string>? InstallModes { get; set; }
-        public InstallerSwitchesDto? InstallerSwitches { get; set; }
-        public List<long>? InstallerSuccessCodes { get; set; }
-        public List<ExpectedReturnCodeDto>? ExpectedReturnCodes { get; set; }
-        public string? UpgradeBehavior { get; set; }
-        public string? RepairBehavior { get; set; }
-        public string? ElevationRequirement { get; set; }
-        public List<string>? Commands { get; set; }
-        public List<string>? Protocols { get; set; }
-        public List<string>? FileExtensions { get; set; }
-        public string? PackageFamilyName { get; set; }
-        public string? ProductCode { get; set; }
-        public List<string>? Capabilities { get; set; }
-        public List<string>? RestrictedCapabilities { get; set; }
-        public List<AppsAndFeaturesEntryDto>? AppsAndFeaturesEntries { get; set; }
-        public DependenciesDto? Dependencies { get; set; }
-        public bool? ArchiveBinariesDependOnPath { get; set; }
-    }
+internal sealed class RawNestedInstallerFile
+{
+    public string? RelativeFilePath { get; set; }
+    public string? PortableCommandAlias { get; set; }
+}
+
+internal sealed class RawWinGetYaml : RawWinGetInstaller
+{
+    public string? PackageIdentifier { get; set; }
+    public string? PackageVersion { get; set; }
+    public string? PackageLocale { get; set; }
+    public string? Publisher { get; set; }
+    public string? PublisherUrl { get; set; }
+    public string? PackageName { get; set; }
+    public string? PackageUrl { get; set; }
+    public string? License { get; set; }
+    public string? LicenseUrl { get; set; }
+    public string? ShortDescription { get; set; }
+    public string? Description { get; set; }
+    public string? Moniker { get; set; }
+    public List<string>? Tags { get; set; }
+    public string? ManifestType { get; set; }
+    public List<RawWinGetInstaller>? Installers { get; set; }
+}
+
+internal class RawWinGetInstaller
+{
+    public string? InstallerUrl { get; set; }
+    public string? InstallerSha256 { get; set; }
+    public string? SignatureSha256 { get; set; }
+    public string? Architecture { get; set; }
+    public string? InstallerType { get; set; }
+    public string? NestedInstallerType { get; set; }
+    public List<RawNestedInstallerFile>? NestedInstallerFiles { get; set; }
+    public string? Scope { get; set; }
+    public string? InstallerLocale { get; set; }
+    public List<string>? Platform { get; set; }
+    public string? MinimumOSVersion { get; set; }
+    public List<string>? InstallModes { get; set; }
+    public InstallerSwitchesDto? InstallerSwitches { get; set; }
+    public List<long>? InstallerSuccessCodes { get; set; }
+    public List<ExpectedReturnCodeDto>? ExpectedReturnCodes { get; set; }
+    public string? UpgradeBehavior { get; set; }
+    public string? RepairBehavior { get; set; }
+    public string? ElevationRequirement { get; set; }
+    public List<string>? Commands { get; set; }
+    public List<string>? Protocols { get; set; }
+    public List<string>? FileExtensions { get; set; }
+    public string? PackageFamilyName { get; set; }
+    public string? ProductCode { get; set; }
+    public List<string>? Capabilities { get; set; }
+    public List<string>? RestrictedCapabilities { get; set; }
+    public List<AppsAndFeaturesEntryDto>? AppsAndFeaturesEntries { get; set; }
+    public DependenciesDto? Dependencies { get; set; }
+    public bool? ArchiveBinariesDependOnPath { get; set; }
 }
