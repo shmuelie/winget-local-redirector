@@ -54,6 +54,12 @@ public static class Program
             return 0;
         }
 
+        if (HasFlag(args, "--schema"))
+        {
+            Console.Write(AppSettingsSchemaGenerator.GenerateIndentedJson());
+            return 0;
+        }
+
         if (HasFlag(args, "--help") || HasFlag(args, "-h") || HasFlag(args, "-?"))
         {
             PrintHelp();
@@ -290,6 +296,7 @@ public static class Program
               --console, --headless   Run in the foreground console with live logging
               --no-detach             Keep tray process attached to the current session
               --version               Print application version and exit
+              --schema                Print JSON Schema for appsettings.json and exit
               --help, -h, -?          Show this help message
               --urls <URLS>           Override loopback HTTPS listen URL(s)
 

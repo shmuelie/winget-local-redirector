@@ -36,10 +36,11 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
 3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, `SHA256SUMS.txt`, and build provenance attestations.
 
 ## Configuration Example
-Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu):
+Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu). Include `"$schema"` for IDE IntelliSense, autocomplete, and validation (or run `WingetRedirector.Server.exe --schema` to print the schema locally):
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
   "Redirector": {
     "SourceIdentifier": "Local.AdoRedirector",
     "Port": 50443,

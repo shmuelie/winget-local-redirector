@@ -17,6 +17,7 @@
   - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata via `CacheJsonContext`; binaries are never persisted long-term.
   - `Catalog/`: `CatalogService`, `FeedCatalogService`, `GitHubCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` `WinGetYamlStaticContext` + `WinGetJsonContext`), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `GitHubPackages`, `GitHubSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
   - `Dsc/`: Native DSC v3 command-based resource implementation (`DscCommandRunner`, `ConfigFileStore`, `DscSchemaGenerator` via `JsonSchemaExporter`, and 8 `Shmuelie.WinGetLocalRedirector/*` handlers) with source-generated `DscJsonContext`.
+  - `Configuration/AppSettingsSchemaGenerator.cs` & `schemas/appsettings.schema.json`: Draft 2020-12 JSON Schema for `appsettings.json` (exposed via `--schema` and drift-tested in `AppSettingsSchemaTests`).
   - `Win32TrayHost.cs`: Pure Win32 system-tray icon, popup menu, clipboard, icon loader, and message dialogs (no WinForms dependency).
 - **`src/WingetRedirector.Server`**:
   - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).

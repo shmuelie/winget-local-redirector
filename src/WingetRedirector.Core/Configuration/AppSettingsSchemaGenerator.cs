@@ -1,0 +1,379 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Schema;
+using WingetRedirector.Core.Models;
+
+namespace WingetRedirector.Core.Configuration;
+
+public static class AppSettingsSchemaGenerator
+{
+    public const string SchemaDialect = "https://json-schema.org/draft/2020-12/schema";
+    public const string CanonicalSchemaUri = "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json";
+
+    private static readonly Dictionary<string, string> PropertyDescriptions = new(StringComparer.Ordinal)
+    {
+        ["SourceIdentifier"] = "WinGet REST Source identifier returned by /information (minimum 3 characters).",
+        ["Port"] = "Loopback HTTPS listen port (1-65535).",
+        ["DefaultOrganization"] = "Default Azure DevOps organization HTTPS URI (e.g., https://dev.azure.com/myorg/).",
+        ["DefaultTenantId"] = "Default Microsoft Entra tenant ID or 'organizations'.",
+        ["BuildsPerPackage"] = "Default number of recent succeeded builds/versions/releases to expose per configured package.",
+        ["MetadataCacheTtlSeconds"] = "Discovery metadata cache time-to-live in seconds (0 or greater).",
+        ["MaxInspectedCacheEntries"] = "Maximum number of inspected artifact metadata entries retained in the local cache.",
+        ["CallerHeaderSecret"] = "Optional shared secret expected in the Windows-Package-Manager header and used to sign download URLs.",
+        ["RequireBranchFilter"] = "When true, every Packages and PipelineSources entry must specify a Branch filter.",
+        ["MetadataCachePath"] = "Path to the local JSON metadata/hash cache file.",
+        ["Packages"] = "Explicit Azure Pipelines build artifact package mappings.",
+        ["PipelineSources"] = "Auto-discovered multi-package Azure Pipelines manifest sources.",
+        ["FeedPackages"] = "Explicit Azure Artifacts feed package mappings.",
+        ["FeedSources"] = "Auto-discovered Azure Artifacts feed sources.",
+        ["GitHubPackages"] = "Explicit GitHub Releases package mappings.",
+        ["GitHubSources"] = "Auto-discovered GitHub Releases repository sources.",
+        ["PackageIdentifier"] = "Unique WinGet package identifier (e.g., Contoso.MyApp).",
+        ["Organization"] = "Optional Azure DevOps organization HTTPS URI overriding DefaultOrganization.",
+        ["TenantId"] = "Optional Microsoft Entra tenant ID overriding DefaultTenantId.",
+        ["Project"] = "Azure DevOps project name.",
+        ["DefinitionId"] = "Azure Pipelines build definition ID (> 0).",
+        ["Branch"] = "Optional Git branch ref filter (e.g., refs/heads/main).",
+        ["Channel"] = "Optional WinGet channel filter.",
+        ["BuildsCount"] = "Optional per-package override for BuildsPerPackage.",
+        ["VersionSource"] = "How package versions are derived (BuildNumber, BuildNumberRegex, or PackageMetadata).",
+        ["VersionRegex"] = "Regular expression used when VersionSource is BuildNumberRegex.",
+        ["YamlManifestPath"] = "Optional local path to a WinGet YAML/JSON manifest file or directory.",
+        ["ManifestArtifactName"] = "Azure Pipelines artifact name containing WinGet YAML/JSON manifests.",
+        ["ArtifactYamlPath"] = "Path inside ManifestArtifactName to a WinGet manifest file or directory.",
+        ["ManifestRootPath"] = "Root folder path inside ManifestArtifactName (default '/').",
+        ["InstallerArtifactName"] = "Optional default artifact name for installer files referenced by discovered manifests.",
+        ["TrustManifestHashes"] = "When true, trusts pre-populated InstallerSha256 values in manifests without re-downloading binaries to inspect.",
+        ["AllowedPackageIdentifiers"] = "Optional allowlist of PackageIdentifier values permitted from this auto-discovery source.",
+        ["ArtifactName"] = "Azure Pipelines build artifact name containing the installer file(s).",
+        ["FilePath"] = "Exact path to an installer file inside the artifact or feed archive.",
+        ["FilePattern"] = "Glob pattern matching installer file(s) inside the artifact or feed archive.",
+        ["FolderPath"] = "Folder path inside the artifact or feed archive to synthesize as a deterministic .zip.",
+        ["FolderFilePattern"] = "Glob filter applied to files under FolderPath (default '*').",
+        ["StripArchiveRoot"] = "When true, strips a single common top-level directory (such as 'package/' in npm tarballs).",
+        ["Feed"] = "Azure Artifacts feed name (optionally with '@view' suffix).",
+        ["FeedPackageName"] = "Package name inside the Azure Artifacts feed.",
+        ["Protocol"] = "Azure Artifacts feed protocol (Auto, NuGet, Npm, PyPi, or Cargo).",
+        ["VersionsCount"] = "Optional maximum number of feed versions to expose.",
+        ["MaxPackages"] = "Maximum number of packages to discover from a feed source.",
+        ["IncludePrerelease"] = "When true, includes prerelease versions or releases.",
+        ["IncludeUnlisted"] = "When true, includes unlisted feed versions.",
+        ["PackageNameQuery"] = "Optional search filter for package names in a feed source.",
+        ["PackageIdentifierPrefix"] = "Optional prefix prepended to auto-discovered package identifiers.",
+        ["Repository"] = "GitHub repository in 'owner/repo' format.",
+        ["ApiBaseUrl"] = "Optional GitHub API base HTTPS URI (defaults to https://api.github.com/).",
+        ["TokenEnvironmentVariable"] = "Optional environment variable name containing a GitHub token (no secrets in config).",
+        ["UseGhCliAuth"] = "When true, falls back to 'gh auth token' when no token environment variable is set.",
+        ["TagPattern"] = "Optional glob filter for GitHub Release tag names (e.g., 'v*').",
+        ["IncludeDraft"] = "When true, includes draft GitHub Releases.",
+        ["ReleasesCount"] = "Optional maximum number of GitHub Releases to expose.",
+        ["ManifestAssetPattern"] = "Optional glob matching release-attached WinGet YAML/JSON manifest assets.",
+        ["AssetName"] = "Exact GitHub Release asset filename.",
+        ["AssetPattern"] = "Glob pattern matching GitHub Release asset filename(s).",
+        ["InstallerType"] = "WinGet installer type (msix, appx, msi, wix, burn, exe, inno, nullsoft, portable, zip).",
+        ["NestedInstallerType"] = "Nested installer type inside a zip archive (portable, exe, msi, inno, nullsoft, wix, burn).",
+        ["NestedInstallerFiles"] = "Relative paths and optional command aliases for portable/nested installers inside a zip.",
+        ["Architecture"] = "Target architecture (x64, arm64, x86, neutral).",
+    };
+
+    public static JsonObject GenerateAppSettingsSchema()
+    {
+        var exporterOptions = new JsonSchemaExporterOptions
+        {
+            TreatNullObliviousAsNonNullable = true,
+            TransformSchemaNode = TransformNode,
+        };
+
+        JsonNode redirectorSchema = JsonSchemaExporter.GetJsonSchemaAsNode(
+            DscJsonContext.Default.RedirectorOptions,
+            exporterOptions);
+
+        if (redirectorSchema is JsonObject redObj)
+        {
+            redObj["description"] = "WinGet Local Redirector source configuration.";
+            redObj["additionalProperties"] = false;
+            ApplyScalarDefaults(redObj);
+            RewriteInternalRefs(redObj, "#/properties/" + RedirectorOptions.SectionName + "/");
+        }
+
+        return new JsonObject
+        {
+            ["$schema"] = SchemaDialect,
+            ["$id"] = CanonicalSchemaUri,
+            ["title"] = "WinGet Local Redirector Configuration (appsettings.json)",
+            ["description"] = "JSON Schema for %APPDATA%\\winget-local-redirector\\appsettings.json.",
+            ["type"] = "object",
+            ["additionalProperties"] = true,
+            ["properties"] = new JsonObject
+            {
+                ["$schema"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["format"] = "uri",
+                    ["description"] = "JSON Schema URI for IDE IntelliSense and validation.",
+                },
+                ["Logging"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["description"] = "Standard ASP.NET Core logging configuration.",
+                    ["properties"] = new JsonObject
+                    {
+                        ["LogLevel"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["additionalProperties"] = new JsonObject
+                            {
+                                ["type"] = "string",
+                                ["enum"] = new JsonArray
+                                {
+                                    (JsonNode?)JsonValue.Create("Trace"),
+                                    (JsonNode?)JsonValue.Create("Debug"),
+                                    (JsonNode?)JsonValue.Create("Information"),
+                                    (JsonNode?)JsonValue.Create("Warning"),
+                                    (JsonNode?)JsonValue.Create("Error"),
+                                    (JsonNode?)JsonValue.Create("Critical"),
+                                    (JsonNode?)JsonValue.Create("None"),
+                                },
+                            },
+                        },
+                    },
+                },
+                ["Kestrel"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["description"] = "Optional ASP.NET Core Kestrel server configuration (loopback HTTPS endpoints only).",
+                },
+                [RedirectorOptions.SectionName] = redirectorSchema,
+            },
+        };
+    }
+
+    public static string GenerateIndentedJson()
+    {
+        JsonObject schema = GenerateAppSettingsSchema();
+        return JsonSerializer.Serialize(schema, DscIndentedJsonContext.Default.JsonObject) + "\n";
+    }
+
+    private static JsonNode TransformNode(JsonSchemaExporterContext context, JsonNode schema)
+    {
+        if (schema is not JsonObject obj)
+        {
+            return schema;
+        }
+
+        if (IsObjectSchema(obj))
+        {
+            obj["additionalProperties"] = false;
+            ApplyTypeRequiredProperties(context.TypeInfo.Type, obj);
+            ApplyTypeDefaults(context.TypeInfo.Type, obj);
+        }
+
+        string? propName = context.PropertyInfo?.Name;
+        if (propName is not null)
+        {
+            if (PropertyDescriptions.TryGetValue(propName, out string? desc))
+            {
+                obj["description"] = desc;
+            }
+
+            ApplyPropertyConstraints(propName, obj);
+        }
+
+        return obj;
+    }
+
+    private static bool IsObjectSchema(JsonObject obj)
+    {
+        if (obj["type"] is JsonValue tv && tv.TryGetValue(out string? ts) && ts == "object")
+        {
+            return true;
+        }
+
+        return obj["type"] is JsonArray arr
+            && arr.Any(n => n is JsonValue v && v.TryGetValue(out string? s) && s == "object");
+    }
+
+    private static void ApplyPropertyConstraints(string propName, JsonObject obj)
+    {
+        switch (propName)
+        {
+            case "SourceIdentifier":
+                obj["minLength"] = 3;
+                break;
+            case "Port":
+                obj["minimum"] = 1;
+                obj["maximum"] = 65535;
+                break;
+            case "DefaultOrganization":
+            case "Organization":
+            case "ApiBaseUrl":
+                obj["pattern"] = "^https://";
+                break;
+            case "Repository":
+                obj["pattern"] = "^[^/\\s]+/[^/\\s]+$";
+                break;
+            case "BuildsPerPackage":
+            case "MaxInspectedCacheEntries":
+            case "DefinitionId":
+            case "BuildsCount":
+            case "VersionsCount":
+            case "ReleasesCount":
+            case "MaxPackages":
+                obj["minimum"] = 1;
+                break;
+            case "MetadataCacheTtlSeconds":
+                obj["minimum"] = 0;
+                break;
+            case "InstallerType":
+                obj["enum"] = CreateStringArray("msix", "appx", "msi", "wix", "burn", "exe", "inno", "nullsoft", "portable", "zip", null);
+                break;
+            case "Architecture":
+                obj["enum"] = CreateStringArray("x64", "arm64", "x86", "neutral", null);
+                break;
+        }
+    }
+
+    private static void ApplyTypeRequiredProperties(Type type, JsonObject obj)
+    {
+        string[]? required = type switch
+        {
+            _ when type == typeof(PackageMappingConfig) => ["PackageIdentifier", "Project", "DefinitionId"],
+            _ when type == typeof(PipelineSourceConfig) => ["Project", "DefinitionId", "ManifestArtifactName"],
+            _ when type == typeof(FeedPackageConfig) => ["PackageIdentifier", "Feed", "FeedPackageName"],
+            _ when type == typeof(FeedSourceConfig) => ["Feed"],
+            _ when type == typeof(GitHubPackageConfig) => ["PackageIdentifier", "Repository"],
+            _ when type == typeof(GitHubSourceConfig) => ["Repository"],
+            _ when type == typeof(InstallerMappingConfig) => ["ArtifactName"],
+            _ when type == typeof(NestedInstallerFileConfig) => ["RelativeFilePath"],
+            _ when type == typeof(ExpectedReturnCodeDto) => ["InstallerReturnCode", "ReturnResponse"],
+            _ when type == typeof(PackageDependencyDto) => ["PackageIdentifier"],
+            _ => null,
+        };
+
+        if (required is not null)
+        {
+            obj["required"] = CreateStringArray(required);
+        }
+    }
+
+    private static void ApplyTypeDefaults(Type type, JsonObject obj)
+    {
+        if (obj["properties"] is not JsonObject props)
+        {
+            return;
+        }
+
+        if (type == typeof(PackageMappingConfig))
+        {
+            SetDefault(props, "VersionSource", "BuildNumber");
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(PipelineSourceConfig))
+        {
+            SetDefault(props, "ManifestRootPath", "/");
+            SetDefault(props, "VersionSource", "PackageMetadata");
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(FeedPackageConfig))
+        {
+            SetDefault(props, "Protocol", "Auto");
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeUnlisted", false);
+            SetDefault(props, "VersionSource", "PackageMetadata");
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(FeedSourceConfig))
+        {
+            SetDefault(props, "Protocol", "Auto");
+            SetDefault(props, "MaxPackages", 25);
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeUnlisted", false);
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(GitHubPackageConfig))
+        {
+            SetDefault(props, "UseGhCliAuth", true);
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeDraft", false);
+            SetDefault(props, "VersionSource", "PackageMetadata");
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(GitHubSourceConfig))
+        {
+            SetDefault(props, "UseGhCliAuth", true);
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeDraft", false);
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(InstallerMappingConfig))
+        {
+            SetDefault(props, "FolderFilePattern", "*");
+        }
+        else if (type == typeof(FeedInstallerMappingConfig))
+        {
+            SetDefault(props, "FolderFilePattern", "*");
+            SetDefault(props, "StripArchiveRoot", false);
+        }
+    }
+
+    private static void ApplyScalarDefaults(JsonObject redirectorObj)
+    {
+        if (redirectorObj["properties"] is not JsonObject props)
+        {
+            return;
+        }
+
+        SetDefault(props, "SourceIdentifier", "Local.AdoRedirector");
+        SetDefault(props, "Port", 50443);
+        SetDefault(props, "DefaultOrganization", "https://dev.azure.com/myorg/");
+        SetDefault(props, "DefaultTenantId", "organizations");
+        SetDefault(props, "BuildsPerPackage", 5);
+        SetDefault(props, "MetadataCacheTtlSeconds", 300);
+        SetDefault(props, "MaxInspectedCacheEntries", 500);
+        SetDefault(props, "RequireBranchFilter", false);
+    }
+
+    private static void SetDefault(JsonObject props, string propertyName, JsonNode? defaultValue)
+    {
+        if (props[propertyName] is JsonObject propObj)
+        {
+            propObj["default"] = defaultValue;
+        }
+    }
+
+    private static JsonArray CreateStringArray(params string?[] values)
+    {
+        var arr = new JsonArray();
+        foreach (string? v in values)
+        {
+            arr.Add(v is null ? null : (JsonNode?)JsonValue.Create(v));
+        }
+
+        return arr;
+    }
+
+    private static void RewriteInternalRefs(JsonNode? node, string newPrefix)
+    {
+        if (node is JsonObject obj)
+        {
+            if (obj["$ref"] is JsonValue refVal
+                && refVal.TryGetValue(out string? refStr)
+                && refStr.StartsWith("#/", StringComparison.Ordinal))
+            {
+                obj["$ref"] = newPrefix + refStr[2..];
+            }
+
+            foreach (KeyValuePair<string, JsonNode?> kvp in obj)
+            {
+                RewriteInternalRefs(kvp.Value, newPrefix);
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (JsonNode? item in arr)
+            {
+                RewriteInternalRefs(item, newPrefix);
+            }
+        }
+    }
+}
