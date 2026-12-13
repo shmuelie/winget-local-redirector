@@ -203,6 +203,8 @@ public static class DscCommandRunner
               pipeline-source   Shmuelie.WinGetLocalRedirector/PipelineSource
               feed-package      Shmuelie.WinGetLocalRedirector/FeedPackage
               feed-source       Shmuelie.WinGetLocalRedirector/FeedSource
+              github-package    Shmuelie.WinGetLocalRedirector/GitHubPackage
+              github-source     Shmuelie.WinGetLocalRedirector/GitHubSource
 
             Operations:
               get               Retrieve current state as JSON
@@ -224,6 +226,8 @@ public static class DscCommandRunner
             new PipelineSourceDscHandler(),
             new FeedPackageDscHandler(),
             new FeedSourceDscHandler(),
+            new GitHubPackageDscHandler(),
+            new GitHubSourceDscHandler(),
         ];
 
         var map = new Dictionary<string, IDscResourceHandler>(StringComparer.OrdinalIgnoreCase);

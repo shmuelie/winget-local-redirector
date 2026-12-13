@@ -216,9 +216,109 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             }
         }
 
+        for (int i = 0; i < options.GitHubPackages.Count; i++)
+        {
+            GitHubPackageConfig pkg = options.GitHubPackages[i];
+            string prefix = $"Redirector:GitHubPackages[{i}]";
+
+            if (string.IsNullOrWhiteSpace(pkg.PackageIdentifier))
+            {
+                failures.Add($"{prefix}:PackageIdentifier is required.");
+            }
+
+            if (!IsValidGitHubRepository(pkg.Repository))
+            {
+                failures.Add($"{prefix}:Repository ('{pkg.Repository}') must be in 'owner/repo' format.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.ApiBaseUrl) && !IsValidHttpsUri(pkg.ApiBaseUrl))
+            {
+                failures.Add($"{prefix}:ApiBaseUrl ('{pkg.ApiBaseUrl}') must be a valid HTTPS URI.");
+            }
+
+            if (pkg.ReleasesCount is <= 0)
+            {
+                failures.Add($"{prefix}:ReleasesCount must be greater than 0 when specified.");
+            }
+
+            if (pkg.VersionSource == VersionSourceMode.BuildNumberRegex)
+            {
+                if (string.IsNullOrWhiteSpace(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex is required when VersionSource is BuildNumberRegex.");
+                }
+                else if (!IsValidRegex(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex ('{pkg.VersionRegex}') is not a valid regular expression.");
+                }
+            }
+
+            if (pkg.Installers.Count == 0
+                && string.IsNullOrWhiteSpace(pkg.YamlManifestPath)
+                && string.IsNullOrWhiteSpace(pkg.ManifestAssetPattern))
+            {
+                failures.Add($"{prefix} must define at least one Installer or a YamlManifestPath/ManifestAssetPattern.");
+            }
+
+            for (int j = 0; j < pkg.Installers.Count; j++)
+            {
+                GitHubInstallerMappingConfig inst = pkg.Installers[j];
+                string instPrefix = $"{prefix}:Installers[{j}]";
+                if (string.IsNullOrWhiteSpace(inst.AssetName) && string.IsNullOrWhiteSpace(inst.AssetPattern))
+                {
+                    failures.Add($"{instPrefix} must specify AssetName or AssetPattern.");
+                }
+            }
+        }
+
+        for (int i = 0; i < options.GitHubSources.Count; i++)
+        {
+            GitHubSourceConfig src = options.GitHubSources[i];
+            string prefix = $"Redirector:GitHubSources[{i}]";
+
+            if (!IsValidGitHubRepository(src.Repository))
+            {
+                failures.Add($"{prefix}:Repository ('{src.Repository}') must be in 'owner/repo' format.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.ApiBaseUrl) && !IsValidHttpsUri(src.ApiBaseUrl))
+            {
+                failures.Add($"{prefix}:ApiBaseUrl ('{src.ApiBaseUrl}') must be a valid HTTPS URI.");
+            }
+
+            if (src.ReleasesCount is <= 0)
+            {
+                failures.Add($"{prefix}:ReleasesCount must be greater than 0 when specified.");
+            }
+        }
+
         return failures.Count > 0
             ? ValidateOptionsResult.Fail(failures)
             : ValidateOptionsResult.Success;
+    }
+
+    internal static bool IsValidGitHubRepository(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        string trimmed = value.Trim();
+        int slash = trimmed.IndexOf('/');
+        if (slash <= 0 || slash >= trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        if (trimmed.IndexOf('/', slash + 1) >= 0)
+        {
+            return false;
+        }
+
+        string owner = trimmed[..slash];
+        string repo = trimmed[(slash + 1)..];
+        return !owner.Any(char.IsWhiteSpace) && !repo.Any(char.IsWhiteSpace);
     }
 
     private static bool IsValidHttpsUri(string? value)

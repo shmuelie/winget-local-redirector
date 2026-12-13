@@ -43,6 +43,8 @@ public sealed class DscConfigResource
     public List<PipelineSourceConfig>? PipelineSources { get; set; }
     public List<FeedPackageConfig>? FeedPackages { get; set; }
     public List<FeedSourceConfig>? FeedSources { get; set; }
+    public List<GitHubPackageConfig>? GitHubPackages { get; set; }
+    public List<GitHubSourceConfig>? GitHubSources { get; set; }
 }
 
 public sealed class DscPackageResource
@@ -171,5 +173,70 @@ public sealed class DscFeedSourceResource
     public int? MaxPackages { get; set; }
     public bool? IncludePrerelease { get; set; }
     public bool? IncludeUnlisted { get; set; }
+    public bool? TrustManifestHashes { get; set; }
+}
+
+public sealed class DscGitHubPackageResource
+{
+    public string? ConfigPath { get; set; }
+
+    [JsonPropertyName("_exist")]
+    public bool? Exist { get; set; }
+
+    [JsonPropertyName("_inDesiredState")]
+    public bool? InDesiredState { get; set; }
+
+    public string PackageIdentifier { get; set; } = string.Empty;
+    public string? PackageName { get; set; }
+    public string? Publisher { get; set; }
+    public string? License { get; set; }
+    public string? ShortDescription { get; set; }
+    public string? Description { get; set; }
+    public string? PackageUrl { get; set; }
+    public string? PublisherUrl { get; set; }
+    public string? LicenseUrl { get; set; }
+    public string? Moniker { get; set; }
+    public string? PackageLocale { get; set; }
+    public List<string>? Tags { get; set; }
+    public string? Repository { get; set; }
+    public string? ApiBaseUrl { get; set; }
+    public string? TokenEnvironmentVariable { get; set; }
+    public bool? UseGhCliAuth { get; set; }
+    public string? TagPattern { get; set; }
+    public bool? IncludePrerelease { get; set; }
+    public bool? IncludeDraft { get; set; }
+    public string? Channel { get; set; }
+    public int? ReleasesCount { get; set; }
+    public VersionSourceMode? VersionSource { get; set; }
+    public string? VersionRegex { get; set; }
+    public string? YamlManifestPath { get; set; }
+    public string? ManifestAssetPattern { get; set; }
+    public bool? TrustManifestHashes { get; set; }
+    public List<GitHubInstallerMappingConfig>? Installers { get; set; }
+}
+
+public sealed class DscGitHubSourceResource
+{
+    public string? ConfigPath { get; set; }
+
+    [JsonPropertyName("_exist")]
+    public bool? Exist { get; set; }
+
+    [JsonPropertyName("_inDesiredState")]
+    public bool? InDesiredState { get; set; }
+
+    public string Repository { get; set; } = string.Empty;
+    public string? ApiBaseUrl { get; set; }
+    public string? TokenEnvironmentVariable { get; set; }
+    public bool? UseGhCliAuth { get; set; }
+    public string? PackageIdentifier { get; set; }
+    public string? PackageIdentifierPrefix { get; set; }
+    public List<string>? AllowedPackageIdentifiers { get; set; }
+    public string? TagPattern { get; set; }
+    public string? ManifestAssetPattern { get; set; }
+    public string? Channel { get; set; }
+    public int? ReleasesCount { get; set; }
+    public bool? IncludePrerelease { get; set; }
+    public bool? IncludeDraft { get; set; }
     public bool? TrustManifestHashes { get; set; }
 }

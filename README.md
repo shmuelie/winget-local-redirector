@@ -8,6 +8,7 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
 - **Metadata/Hash cache + direct streaming**: Computes and caches only `InstallerSha256` and extracted package metadata (`PackageFamilyName`, `SignatureSha256`, `ProductCode`, `UpgradeCode`, `AppsAndFeaturesEntries`); downloads stream directly from Azure DevOps.
 - **Config + WinGet YAML/JSON manifests**: Configure pipelines per package (`Packages`) or auto-discover multi-package pipelines (`PipelineSources`), and merge single-file/multi-file WinGet YAML or WinGet REST JSON manifests from disk or directly from an ADO build artifact (`ManifestArtifactName` + `ArtifactYamlPath`). Pre-populated `InstallerSha256` values in artifact manifests are trusted by default (`TrustManifestHashes: true`), and every installer resolves strictly to an ADO build artifact file.
 - **Azure Artifacts feeds**: Serve Windows binaries/installers from `NuGet` (`.nupkg`), `Npm` (`.tgz`), `PyPi` (`.whl`/`.tar.gz`), and `Cargo` (`.crate`) feeds via `FeedPackages` and `FeedSources` (org-scoped or project-scoped, with optional `@view` filtering, `.nuspec`/`package.json` metadata extraction, `FolderPath` scoped sub-zips, and on-the-fly `.tgz` → `.zip` transcoding).
+- **GitHub Releases**: Serve public and private GitHub Releases assets via `GitHubPackages` and `GitHubSources` using local `gh auth token` (or `GITHUB_TOKEN`/`GH_TOKEN`/custom env var, no secrets stored in config), supporting tag/prerelease/draft filters, release-attached WinGet YAML/JSON manifests (`ManifestAssetPattern`, `TrustManifestHashes`), direct asset auto-discovery, and HMAC-signed `/github-artifacts/...` streaming.
 
 ## Prerequisites
 1. Trust the ASP.NET Core HTTPS development certificate (WinGet requires `https://` for REST sources):
@@ -87,6 +88,20 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
           }
         ]
       }
+    ],
+    "GitHubPackages": [
+      {
+        "PackageIdentifier": "Contoso.PrivateReleaseApp",
+        "Repository": "contoso/private-app",
+        "TagPattern": "v*",
+        "Installers": [
+          {
+            "AssetPattern": "*-win-x64.msix",
+            "InstallerType": "msix",
+            "Architecture": "x64"
+          }
+        ]
+      }
     ]
   }
 }
@@ -103,6 +118,8 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
 | `Shmuelie.WinGetLocalRedirector/PipelineSource` | Manage a single `PipelineSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/FeedPackage` | Manage a single `FeedPackages[]` entry (keyed by `PackageIdentifier`) | `get`, `test`, `set`, `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/FeedSource` | Manage a single `FeedSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/GitHubPackage` | Manage a single `GitHubPackages[]` entry (keyed by `PackageIdentifier`) | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/GitHubSource` | Manage a single `GitHubSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
 
 - **Discovery**: MSIX installs place `*.dsc.resource.json` at the package root (`wlr.exe`) for automatic discovery by DSC v3 (`Microsoft.Windows.Appx/Discover`). For standalone ZIP installs, add the extracted folder to `PATH` or `DSC_RESOURCE_PATH`.
 - **Optional `ConfigPath`**: Every resource defaults to `%APPDATA%\winget-local-redirector\appsettings.json` and accepts an optional `ConfigPath` property (or CLI `--config <path>`).

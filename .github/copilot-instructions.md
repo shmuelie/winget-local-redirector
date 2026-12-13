@@ -12,10 +12,11 @@
 - **`src/WingetRedirector.Core`**:
   - `IsAotCompatible` + `EnableConfigurationBindingGenerator` + `CsWin32` (`NativeMethods.txt`) + `Vecc.YamlDotNet.Analyzers.StaticGenerator`.
   - `Ado/`: `BrokerAdoTokenProvider` (multi-org/tenant WAM broker auth), `AdoArtifactClient` (direct `HttpClient` REST client for `_apis/build/...` with `AdoJsonContext`, SAS redirect `Authorization` stripping, and `Container` zip fallback), `AdoFeedClient` (Azure Artifacts `NuGet`, `Npm`, `PyPi`, `Cargo` feed discovery/streaming + SAS redirect handling), and `FeedArchiveHelper` (`ZipArchive` + `System.Formats.Tar.TarReader`).
+  - `GitHub/`: `GitHubTokenProvider` (env var + `gh auth token` + anonymous fallback), `GitHubReleasesClient` (direct REST client with `GitHubJsonContext`, `401` refresh, and cross-host redirect `Authorization` stripping).
   - `Inspection/`: Pluggable `IInstallerMetadataInspector` implementations (`MsixMetadataInspector`, `MsiMetadataInspector` via CsWin32 `msi.dll`, `PeMetadataInspector`, `ZipMetadataInspector`) and `DeterministicZipBuilder` (uses `System.IO.Pipelines.Pipe` + fixed timestamps so inspected hashes match streamed HTTP zip downloads byte-for-byte).
   - `Cache/`: `JsonFileMetadataCache` persists only SHA-256 hashes and inspected metadata via `CacheJsonContext`; binaries are never persisted long-term.
-  - `Catalog/`: `CatalogService`, `FeedCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` `WinGetYamlStaticContext` + `WinGetJsonContext`), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
-  - `Dsc/`: Native DSC v3 command-based resource implementation (`DscCommandRunner`, `ConfigFileStore`, `DscSchemaGenerator` via `JsonSchemaExporter`, and 6 `Shmuelie.WinGetLocalRedirector/*` handlers) with source-generated `DscJsonContext`.
+  - `Catalog/`: `CatalogService`, `FeedCatalogService`, `GitHubCatalogService`, and `WinGetYamlManifestLoader` (`YamlDotNet` `WinGetYamlStaticContext` + `WinGetJsonContext`), supporting `Packages`, `PipelineSources`, `FeedPackages`, `FeedSources`, `GitHubPackages`, `GitHubSources`, `TrustManifestHashes`, and `ado_only` artifact resolution.
+  - `Dsc/`: Native DSC v3 command-based resource implementation (`DscCommandRunner`, `ConfigFileStore`, `DscSchemaGenerator` via `JsonSchemaExporter`, and 8 `Shmuelie.WinGetLocalRedirector/*` handlers) with source-generated `DscJsonContext`.
   - `Win32TrayHost.cs`: Pure Win32 system-tray icon, popup menu, clipboard, icon loader, and message dialogs (no WinForms dependency).
 - **`src/WingetRedirector.Server`**:
   - WinGet requires HTTPS (`https://localhost:<port>`) and PascalCase JSON (`PropertyNamingPolicy = null`).

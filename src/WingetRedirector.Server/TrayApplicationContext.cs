@@ -72,8 +72,8 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        int pkgCount = opts.Packages.Count + opts.FeedPackages.Count;
-        int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count;
+        int pkgCount = opts.Packages.Count + opts.FeedPackages.Count + opts.GitHubPackages.Count;
+        int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count + opts.GitHubSources.Count;
         string statusText = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
 
         return

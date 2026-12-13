@@ -28,6 +28,15 @@ public static class DscSchemaGenerator
         ["PipelineSources"] = "Auto-discovered multi-package Azure Pipelines manifest sources.",
         ["FeedPackages"] = "Explicit Azure Artifacts feed package mappings.",
         ["FeedSources"] = "Auto-discovered Azure Artifacts feed sources.",
+        ["GitHubPackages"] = "Explicit GitHub Releases package mappings.",
+        ["GitHubSources"] = "Auto-discovered GitHub Releases repository sources.",
+        ["Repository"] = "GitHub repository in 'owner/repo' format.",
+        ["ApiBaseUrl"] = "Optional GitHub API base HTTPS URI (defaults to https://api.github.com/).",
+        ["TokenEnvironmentVariable"] = "Optional environment variable name containing a GitHub token.",
+        ["UseGhCliAuth"] = "When true, falls back to 'gh auth token' when no token environment variable is set.",
+        ["TagPattern"] = "Optional glob filter for GitHub Release tag names (e.g., 'v*').",
+        ["ReleasesCount"] = "Maximum number of GitHub Releases to expose.",
+        ["ManifestAssetPattern"] = "Optional glob matching release-attached WinGet YAML/JSON manifest assets.",
         ["PackageIdentifier"] = "Unique WinGet package identifier (e.g., Contoso.MyApp).",
         ["Project"] = "Azure DevOps project name.",
         ["DefinitionId"] = "Azure Pipelines build definition ID.",
@@ -159,8 +168,12 @@ public static class DscSchemaGenerator
             case "DefinitionId":
             case "BuildsCount":
             case "VersionsCount":
+            case "ReleasesCount":
             case "MaxPackages":
                 obj["minimum"] = 1;
+                break;
+            case "Repository":
+                obj["pattern"] = "^[^/\\s]+/[^/\\s]+$";
                 break;
             case "MetadataCacheTtlSeconds":
                 obj["type"] = "integer";

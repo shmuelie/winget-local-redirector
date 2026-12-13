@@ -206,6 +206,8 @@ internal sealed class ConfigDscHandler : IDscResourceHandler
             PipelineSources = options.PipelineSources,
             FeedPackages = options.FeedPackages,
             FeedSources = options.FeedSources,
+            GitHubPackages = options.GitHubPackages,
+            GitHubSources = options.GitHubSources,
         };
         return DscJsonHelpers.SerializeToObject(state, DscJsonContext.Default.DscConfigResource);
     }
@@ -730,6 +732,103 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
         if (!string.IsNullOrWhiteSpace(input.PackageNameQuery))
         {
             obj["PackageNameQuery"] = input.PackageNameQuery;
+        }
+
+        return obj;
+    }
+}
+
+internal sealed class GitHubPackageDscHandler : ListItemDscHandler<DscGitHubPackageResource, GitHubPackageConfig>
+{
+    public override string CliName => "github-package";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/GitHubPackage";
+    protected override string ArrayPropertyName => nameof(RedirectorOptions.GitHubPackages);
+    protected override JsonTypeInfo<DscGitHubPackageResource> DscTypeInfo => DscJsonContext.Default.DscGitHubPackageResource;
+    protected override JsonTypeInfo<GitHubPackageConfig> ItemTypeInfo => DscJsonContext.Default.GitHubPackageConfig;
+    protected override IReadOnlyList<string> RequiredKeyProperties => ["PackageIdentifier"];
+    protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PackageIdentifier" };
+    protected override string SchemaTitle => "WinGet Local Redirector GitHub Package";
+    protected override string SchemaDescription => "Manages an individual GitHub Releases package mapping in Redirector.GitHubPackages.";
+
+    protected override List<GitHubPackageConfig> GetList(RedirectorOptions options) => options.GitHubPackages;
+    protected override bool? GetDesiredExist(DscGitHubPackageResource input) => input.Exist;
+
+    protected override void ValidateKey(DscGitHubPackageResource input)
+    {
+        if (string.IsNullOrWhiteSpace(input.PackageIdentifier))
+        {
+            throw new DscException(DscExitCodes.InvalidInput, "Property 'PackageIdentifier' is required.");
+        }
+    }
+
+    protected override bool MatchesKey(GitHubPackageConfig item, DscGitHubPackageResource input)
+        => string.Equals(item.PackageIdentifier.Trim(), input.PackageIdentifier.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    protected override JsonObject BuildAbsentState(DscGitHubPackageResource input, string? configPath)
+    {
+        var obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(configPath))
+        {
+            obj["ConfigPath"] = configPath;
+        }
+
+        obj["_exist"] = false;
+        obj["PackageIdentifier"] = input.PackageIdentifier;
+        return obj;
+    }
+}
+
+internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourceResource, GitHubSourceConfig>
+{
+    public override string CliName => "github-source";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/GitHubSource";
+    protected override string ArrayPropertyName => nameof(RedirectorOptions.GitHubSources);
+    protected override JsonTypeInfo<DscGitHubSourceResource> DscTypeInfo => DscJsonContext.Default.DscGitHubSourceResource;
+    protected override JsonTypeInfo<GitHubSourceConfig> ItemTypeInfo => DscJsonContext.Default.GitHubSourceConfig;
+    protected override IReadOnlyList<string> RequiredKeyProperties => ["Repository"];
+    protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "Repository",
+        "ApiBaseUrl",
+        "TagPattern",
+    };
+    protected override string SchemaTitle => "WinGet Local Redirector GitHub Source";
+    protected override string SchemaDescription => "Manages an individual GitHub Releases auto-discovery source in Redirector.GitHubSources.";
+
+    protected override List<GitHubSourceConfig> GetList(RedirectorOptions options) => options.GitHubSources;
+    protected override bool? GetDesiredExist(DscGitHubSourceResource input) => input.Exist;
+
+    protected override void ValidateKey(DscGitHubSourceResource input)
+    {
+        if (!RedirectorOptionsValidator.IsValidGitHubRepository(input.Repository))
+        {
+            throw new DscException(DscExitCodes.InvalidInput, "Property 'Repository' is required in 'owner/repo' format.");
+        }
+    }
+
+    protected override bool MatchesKey(GitHubSourceConfig item, DscGitHubSourceResource input)
+        => string.Equals(item.Repository.Trim(), input.Repository.Trim(), StringComparison.OrdinalIgnoreCase)
+            && DscJsonHelpers.EqualsOrgIgnoreCase(item.ApiBaseUrl, input.ApiBaseUrl)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.TagPattern, input.TagPattern);
+
+    protected override JsonObject BuildAbsentState(DscGitHubSourceResource input, string? configPath)
+    {
+        var obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(configPath))
+        {
+            obj["ConfigPath"] = configPath;
+        }
+
+        obj["_exist"] = false;
+        obj["Repository"] = input.Repository;
+        if (!string.IsNullOrWhiteSpace(input.ApiBaseUrl))
+        {
+            obj["ApiBaseUrl"] = input.ApiBaseUrl;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.TagPattern))
+        {
+            obj["TagPattern"] = input.TagPattern;
         }
 
         return obj;

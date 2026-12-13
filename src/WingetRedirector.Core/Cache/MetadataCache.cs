@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Configuration;
+using WingetRedirector.Core.GitHub;
 using WingetRedirector.Core.Inspection;
 
 namespace WingetRedirector.Core.Cache;
@@ -51,6 +52,11 @@ public interface IMetadataCache
         Func<CancellationToken, Task<IReadOnlyList<FeedArchiveFileEntry>>> factory,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<GitHubReleaseInfo>> GetOrFetchGitHubReleasesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<GitHubReleaseInfo>>> factory,
+        CancellationToken cancellationToken = default);
+
     int InspectedEntryCount { get; }
 
     void InvalidateDiscoveryCache();
@@ -68,6 +74,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedPackageSummary>>> _feedPackages = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedPackageVersionInfo>>> _feedVersions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<FeedArchiveFileEntry>>> _feedArchiveFiles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimedCacheEntry<IReadOnlyList<GitHubReleaseInfo>>> _githubReleases = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _ephemeral = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _inFlight = new(StringComparer.Ordinal);
     private readonly Lock _stateLock = new();
@@ -210,6 +217,12 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
         CancellationToken cancellationToken = default)
         => GetOrFetchTimedAsync(_feedArchiveFiles, "feed-files", key, factory, cancellationToken);
 
+    public Task<IReadOnlyList<GitHubReleaseInfo>> GetOrFetchGitHubReleasesAsync(
+        string key,
+        Func<CancellationToken, Task<IReadOnlyList<GitHubReleaseInfo>>> factory,
+        CancellationToken cancellationToken = default)
+        => GetOrFetchTimedAsync(_githubReleases, "gh-releases", key, factory, cancellationToken);
+
     public void InvalidateDiscoveryCache()
     {
         lock (_stateLock)
@@ -220,6 +233,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             _feedPackages.Clear();
             _feedVersions.Clear();
             _feedArchiveFiles.Clear();
+            _githubReleases.Clear();
             _ephemeral.Clear();
         }
     }
@@ -235,6 +249,7 @@ internal sealed class JsonFileMetadataCache : IMetadataCache
             _feedPackages.Clear();
             _feedVersions.Clear();
             _feedArchiveFiles.Clear();
+            _githubReleases.Clear();
             _ephemeral.Clear();
         }
 

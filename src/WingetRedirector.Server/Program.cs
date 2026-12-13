@@ -295,7 +295,8 @@ public static class Program
 
             DSC v3 Resources:
               dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,
-                                      pipeline-source, feed-package, feed-source)
+                                      pipeline-source, feed-package, feed-source, github-package,
+                                      github-source)
             """);
     }
 

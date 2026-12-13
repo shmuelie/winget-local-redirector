@@ -5,6 +5,7 @@ using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Catalog;
 using WingetRedirector.Core.Configuration;
+using WingetRedirector.Core.GitHub;
 using WingetRedirector.Core.Inspection;
 
 namespace WingetRedirector.Core;
@@ -18,9 +19,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IAdoTokenProvider, BrokerAdoTokenProvider>();
         services.AddSingleton<IAdoArtifactClient, AdoArtifactClient>();
         services.AddSingleton<IAdoFeedClient, AdoFeedClient>();
+        services.AddSingleton<IGitHubTokenProvider, GitHubTokenProvider>();
+        services.AddSingleton<IGitHubReleasesClient, GitHubReleasesClient>();
         services.AddSingleton<IMetadataCache, JsonFileMetadataCache>();
         services.AddSingleton<CompositeInstallerInspector>();
         services.AddSingleton<FeedCatalogService>();
+        services.AddSingleton<GitHubCatalogService>();
         services.AddSingleton<ICatalogService, CatalogService>();
         return services;
     }

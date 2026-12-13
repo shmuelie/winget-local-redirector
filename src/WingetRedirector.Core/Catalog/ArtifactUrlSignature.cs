@@ -80,4 +80,42 @@ public static class ArtifactUrlSignature
         return expectedBytes.Length == providedBytes.Length
             && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
+
+    public static string SignGitHub(
+        string secret,
+        string packageIdentifier,
+        string releaseTag,
+        string installerKey,
+        long expiresUnixSeconds)
+    {
+        byte[] keyBytes = Encoding.UTF8.GetBytes(secret);
+        byte[] payload = Encoding.UTF8.GetBytes($"github|{packageIdentifier}|{releaseTag}|{installerKey}|{expiresUnixSeconds}");
+        byte[] hmac = HMACSHA256.HashData(keyBytes, payload);
+        return Convert.ToHexStringLower(hmac);
+    }
+
+    public static bool VerifyGitHub(
+        string secret,
+        string packageIdentifier,
+        string releaseTag,
+        string installerKey,
+        string? sig,
+        string? exp)
+    {
+        if (string.IsNullOrEmpty(sig) || !long.TryParse(exp, out long expiresUnixSeconds))
+        {
+            return false;
+        }
+
+        if (expiresUnixSeconds < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            return false;
+        }
+
+        string expected = SignGitHub(secret, packageIdentifier, releaseTag, installerKey, expiresUnixSeconds);
+        byte[] expectedBytes = Encoding.UTF8.GetBytes(expected);
+        byte[] providedBytes = Encoding.UTF8.GetBytes(sig);
+        return expectedBytes.Length == providedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
+    }
 }

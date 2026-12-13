@@ -34,4 +34,8 @@ public sealed class RedirectorOptions
     public List<FeedPackageConfig> FeedPackages { get; set; } = [];
 
     public List<FeedSourceConfig> FeedSources { get; set; } = [];
+
+    public List<GitHubPackageConfig> GitHubPackages { get; set; } = [];
+
+    public List<GitHubSourceConfig> GitHubSources { get; set; } = [];
 }
