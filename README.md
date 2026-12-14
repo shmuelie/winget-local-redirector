@@ -25,8 +25,14 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
      dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj
      ```
      Pass `--console` to run in the foreground console instead of the system tray.
-3. Register the source with WinGet:
+3. Register the source with WinGet — either from the system-tray menu (**Add to WinGet Sources**), via the built-in CLI command, or manually:
    ```powershell
+   # Built-in CLI (reads SourceIdentifier, Port, and CallerHeaderSecret from appsettings.json)
+   wlr source add --elevate
+   wlr source status
+   wlr source remove --elevate
+
+   # Or manually via winget
    winget source add -n "local-ado" -a "https://localhost:50443" -t "Microsoft.Rest"
    ```
 

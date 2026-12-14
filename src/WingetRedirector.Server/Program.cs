@@ -48,6 +48,15 @@ public static class Program
                 Console.IsInputRedirected);
         }
 
+        if (args.Length > 0 && args[0].Equals("source", StringComparison.OrdinalIgnoreCase))
+        {
+            return SourceCommandRunner.Run(
+                args[1..],
+                DefaultUserConfigPath,
+                Console.Out,
+                Console.Error);
+        }
+
         if (HasFlag(args, "--version"))
         {
             Console.WriteLine(AppVersion);
@@ -289,6 +298,7 @@ public static class Program
         Console.WriteLine($"""
             WinGet Local Redirector v{AppVersion}
             Usage: WingetRedirector.Server.exe [options]
+                   WingetRedirector.Server.exe source <add|remove|status> [options]
                    WingetRedirector.Server.exe dsc <resource> <operation> [--config <path>] [--input <json>]
 
             Options:
@@ -299,6 +309,9 @@ public static class Program
               --schema                Print JSON Schema for appsettings.json and exit
               --help, -h, -?          Show this help message
               --urls <URLS>           Override loopback HTTPS listen URL(s)
+
+            WinGet Source Management:
+              source <add|remove|status>  Register, unregister, or inspect the local WinGet REST source
 
             DSC v3 Resources:
               dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,

@@ -46,6 +46,8 @@ internal sealed partial class CacheJsonContext : JsonSerializerContext;
 [JsonSerializable(typeof(DscFeedSourceResource))]
 [JsonSerializable(typeof(DscGitHubPackageResource))]
 [JsonSerializable(typeof(DscGitHubSourceResource))]
+[JsonSerializable(typeof(WinGetSourceExportDto))]
+[JsonSerializable(typeof(WinGetSourceStatusOutput))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonNode))]

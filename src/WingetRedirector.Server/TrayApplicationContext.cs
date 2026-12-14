@@ -12,13 +12,15 @@ namespace WingetRedirector.Server;
 internal sealed class TrayApplicationContext : IDisposable
 {
     private const int MenuStatus = 1;
-    private const int MenuCopyCommand = 2;
-    private const int MenuSignIn = 3;
-    private const int MenuOpenConfig = 4;
-    private const int MenuOpenLogs = 5;
-    private const int MenuRefreshBuilds = 6;
-    private const int MenuClearCache = 7;
-    private const int MenuExit = 8;
+    private const int MenuAddWinGetSource = 2;
+    private const int MenuRemoveWinGetSource = 3;
+    private const int MenuCopyCommand = 4;
+    private const int MenuSignIn = 5;
+    private const int MenuOpenConfig = 6;
+    private const int MenuOpenLogs = 7;
+    private const int MenuRefreshBuilds = 8;
+    private const int MenuClearCache = 9;
+    private const int MenuExit = 10;
 
     private readonly WebApplication _app;
     private readonly ILogger<TrayApplicationContext> _logger;
@@ -26,16 +28,20 @@ internal sealed class TrayApplicationContext : IDisposable
     private readonly string _logFilePath;
     private readonly nint _ownedIconHandle;
     private readonly Win32TrayHost _trayHost;
+    private readonly WinGetSourceManager _sourceManager;
+    private int _sourceOpInProgress;
 
     public TrayApplicationContext(
         WebApplication app,
         TrayParentWindowProvider windowProvider,
         string userConfigPath,
-        string logFilePath)
+        string logFilePath,
+        WinGetSourceManager? sourceManager = null)
     {
         _app = app;
         _userConfigPath = userConfigPath;
         _logFilePath = logFilePath;
+        _sourceManager = sourceManager ?? new WinGetSourceManager();
         _logger = app.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
 
         _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
@@ -76,11 +82,16 @@ internal sealed class TrayApplicationContext : IDisposable
         int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count + opts.GitHubSources.Count;
         string statusText = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
 
+        bool sourceBusy = Volatile.Read(ref _sourceOpInProgress) != 0;
+
         return
         [
             new TrayMenuItem(MenuStatus, statusText, IsEnabled: false),
             new TrayMenuItem(0, null, IsSeparator: true),
+            new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: !sourceBusy),
+            new TrayMenuItem(MenuRemoveWinGetSource, "Remove from WinGet Sources", IsEnabled: !sourceBusy),
             new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add' Command"),
+            new TrayMenuItem(0, null, IsSeparator: true),
             new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"),
             new TrayMenuItem(MenuOpenConfig, "Open User Config"),
             new TrayMenuItem(MenuOpenLogs, "Open Logs"),
@@ -95,6 +106,12 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         switch (commandId)
         {
+            case MenuAddWinGetSource:
+                _ = AddWinGetSourceAsync();
+                break;
+            case MenuRemoveWinGetSource:
+                _ = RemoveWinGetSourceAsync();
+                break;
             case MenuCopyCommand:
                 CopyWinGetSourceAddCommand();
                 break;
@@ -119,17 +136,85 @@ internal sealed class TrayApplicationContext : IDisposable
         }
     }
 
+    private async Task AddWinGetSourceAsync()
+    {
+        if (Interlocked.Exchange(ref _sourceOpInProgress, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+            string serverUrl = ResolveDisplayServerUrl();
+            var request = new WinGetSourceRegistrationRequest(
+                Name: opts.SourceIdentifier,
+                Url: serverUrl,
+                HeaderSecret: opts.CallerHeaderSecret,
+                AcceptSourceAgreements: true);
+
+            WinGetSourceOperationResult result = await Task
+                .Run(() => _sourceManager.AddSourceAsync(request, allowElevationPrompt: true))
+                .ConfigureAwait(false);
+
+            TrayBalloonSeverity severity = result.Status is WinGetSourceOperationStatus.Failed or WinGetSourceOperationStatus.ElevationRequired
+                ? TrayBalloonSeverity.Error
+                : TrayBalloonSeverity.Info;
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", result.Message, severity);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to register WinGet source from tray menu.");
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Failed to add WinGet source: {ex.Message}", TrayBalloonSeverity.Error);
+        }
+        finally
+        {
+            Volatile.Write(ref _sourceOpInProgress, 0);
+        }
+    }
+
+    private async Task RemoveWinGetSourceAsync()
+    {
+        if (Interlocked.Exchange(ref _sourceOpInProgress, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+            WinGetSourceOperationResult result = await Task
+                .Run(() => _sourceManager.RemoveSourceAsync(opts.SourceIdentifier, allowElevationPrompt: true))
+                .ConfigureAwait(false);
+
+            TrayBalloonSeverity severity = result.Status is WinGetSourceOperationStatus.Failed or WinGetSourceOperationStatus.ElevationRequired
+                ? TrayBalloonSeverity.Error
+                : TrayBalloonSeverity.Info;
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", result.Message, severity);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to remove WinGet source from tray menu.");
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Failed to remove WinGet source: {ex.Message}", TrayBalloonSeverity.Error);
+        }
+        finally
+        {
+            Volatile.Write(ref _sourceOpInProgress, 0);
+        }
+    }
+
     private void CopyWinGetSourceAddCommand()
     {
         RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         string serverUrl = ResolveDisplayServerUrl();
-        string cmd = string.IsNullOrEmpty(opts.CallerHeaderSecret)
-            ? $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\""
-            : $"winget source add -n \"{opts.SourceIdentifier}\" -a \"{serverUrl}\" -t \"Microsoft.Rest\" --header \"{opts.CallerHeaderSecret}\"";
+        string cmd = WinGetSourceManager.FormatCopyableAddCommand(opts.SourceIdentifier, serverUrl, opts.CallerHeaderSecret);
 
         if (Win32Clipboard.TrySetText(cmd))
         {
-            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Copied command to clipboard:\n{cmd}", TrayBalloonSeverity.Info);
+            string displayCmd = string.IsNullOrEmpty(opts.CallerHeaderSecret)
+                ? cmd
+                : WinGetSourceManager.FormatCopyableAddCommand(opts.SourceIdentifier, serverUrl, "***");
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", $"Copied command to clipboard:\n{displayCmd}", TrayBalloonSeverity.Info);
         }
     }
 
@@ -208,8 +293,9 @@ internal sealed class TrayApplicationContext : IDisposable
 
         if (!File.Exists(_userConfigPath))
         {
-            File.WriteAllText(_userConfigPath, """
+            File.WriteAllText(_userConfigPath, $$"""
                 {
+                  "$schema": "{{AppSettingsSchemaGenerator.CanonicalSchemaUri}}",
                   "Redirector": {
                     "Packages": []
                   }
