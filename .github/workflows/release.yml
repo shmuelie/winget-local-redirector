@@ -305,3 +305,17 @@ jobs:
 
           & gh @ghArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  winget:
+    needs: [validate, release]
+    if: ${{ needs.validate.outputs.prerelease != 'true' && !github.event.repository.private }}
+    runs-on: windows-latest
+    steps:
+      - name: Submit update to microsoft/winget-pkgs
+        if: ${{ secrets.WINGET_TOKEN != '' }}
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Shmuelie.WinGetLocalRedirector
+          version: ${{ needs.validate.outputs.version }}
+          installers-regex: '^winget-local-redirector-v.*-win-(x64|arm64)\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}

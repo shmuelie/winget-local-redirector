@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- MIT `LICENSE` file at repository root.
+- Automated `microsoft/winget-pkgs` update job (`winget`) in `.github/workflows/release.yml` for `Shmuelie.WinGetLocalRedirector` (gated when `WINGET_TOKEN` secret is configured), plus `winget install Shmuelie.WinGetLocalRedirector` documentation.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

@@ -17,7 +17,12 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a W
    ```powershell
    dotnet dev-certs https --trust
    ```
-2. Install from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) (or run/package from source):
+2. Install via WinGet, from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases), or from source:
+   - **WinGet**:
+     ```powershell
+     winget install Shmuelie.WinGetLocalRedirector
+     ```
+     Registers `wlr` (`WingetRedirector.Server.exe`) and `wlr-tray` (`WingetRedirector.Tray.exe`) on `PATH`.
    - **Standalone ZIP**: Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, and extract:
      - Run `WingetRedirector.Tray.exe` from Explorer, Start Menu, or `shell:startup` to launch the system-tray host with no console window flash.
      - Run `WingetRedirector.Server.exe` from a terminal (`pwsh`, `cmd.exe`, scripts) for native blocking CLI output (`--version`, `--help`, `--console`, `--no-detach`, or default detached `--tray` startup).

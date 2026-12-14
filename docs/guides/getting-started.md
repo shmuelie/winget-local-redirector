@@ -14,6 +14,14 @@ dotnet dev-certs https --trust
 
 Choose one of the following installation methods:
 
+### WinGet (Community Repository)
+
+```powershell
+winget install Shmuelie.WinGetLocalRedirector
+```
+
+Installs the Native AOT portable archive and exposes **`wlr`** (`WingetRedirector.Server.exe`) and **`wlr-tray`** (`WingetRedirector.Tray.exe`) on `PATH`.
+
 ### Standalone ZIP (GitHub Releases)
 
 1. Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`) from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases) and verify its hash against `SHA256SUMS.txt`.
