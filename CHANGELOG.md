@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Product privacy policy (`PRIVACY.md`, published to GitHub Pages at `PRIVACY.html`) covering local credentials, metadata cache, log rotation, retention/deletion, and network disclosures.
 - MIT `LICENSE` file at repository root.
 - Automated `microsoft/winget-pkgs` update job (`winget`) in `.github/workflows/release.yml` for `Shmuelie.WinGetLocalRedirector` (gated when `WINGET_TOKEN` secret is configured), plus `winget install Shmuelie.WinGetLocalRedirector` documentation.
 

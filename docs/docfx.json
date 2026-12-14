@@ -14,7 +14,8 @@
       {
         "src": "..",
         "files": [
-          "CHANGELOG.md"
+          "CHANGELOG.md",
+          "PRIVACY.md"
         ]
       }
     ],

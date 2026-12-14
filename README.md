@@ -2,7 +2,7 @@
 
 A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a Windows system-tray application that serves **Azure Pipelines build artifacts**, **Azure Artifacts feeds**, and **GitHub Releases** using your local Windows credentials.
 
-**Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/)
+**Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/) · **Privacy Policy:** [PRIVACY.md](PRIVACY.md) ([Web](https://shmuelie.github.io/winget-local-redirector/PRIVACY.html))
 
 ## Features
 - **Any WinGet-installable artifact**: Supports `msix`, `appx`, `msixbundle`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip` (including synthesizing deterministic `.zip` archives on-the-fly from loose ADO artifact folders).
