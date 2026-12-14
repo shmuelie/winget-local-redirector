@@ -1,0 +1,65 @@
+# Configuration Reference (`appsettings.json`)
+
+User configuration lives at `%APPDATA%\winget-local-redirector\appsettings.json` and hot-reloads automatically when saved.
+
+## JSON Schema (IDE IntelliSense & Validation)
+
+Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descriptions, enum hints, and constraint validation:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
+  "Redirector": {
+    "SourceIdentifier": "Local.AdoRedirector",
+    "Port": 50443
+  }
+}
+```
+
+- [Download / view `appsettings.schema.json`](../../schemas/appsettings.schema.json)
+- Or emit locally with `wlr --schema`.
+
+## Top-Level `Redirector` Settings
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `SourceIdentifier` | `string` (min length 3) | `"Local.AdoRedirector"` | WinGet REST Source identifier returned by `/information`. |
+| `Port` | `integer` (`1`–`65535`) | `50443` | Loopback HTTPS listen port. Requires server restart to take effect. |
+| `DefaultOrganization` | `string` (HTTPS URI) | `"https://dev.azure.com/myorg/"` | Default Azure DevOps organization URL for ADO packages and sources. |
+| `DefaultTenantId` | `string` | `"organizations"` | Default Entra ID tenant ID (or `"organizations"`). |
+| `BuildsPerPackage` | `integer` (`>= 1`) | `5` | Default number of recent builds / versions / releases exposed per package. |
+| `MetadataCacheTtlSeconds` | `integer` (`>= 0`) | `300` | Discovery cache TTL (builds, feed versions, GitHub releases). |
+| `MaxInspectedCacheEntries` | `integer` (`>= 1`) | `500` | Maximum persisted SHA-256 / inspected metadata cache entries. |
+| `CallerHeaderSecret` | `string?` | `null` | Optional secret required in `Windows-Package-Manager` header and used to HMAC-sign download URLs. |
+| `RequireBranchFilter` | `boolean` | `false` | When `true`, requires every `Packages` and `PipelineSources` entry to specify `Branch`. |
+| `MetadataCachePath` | `string` | `%LOCALAPPDATA%\winget-local-redirector\metadata-cache.json` | Path to the persisted metadata cache file. |
+
+## Package & Source Collections
+
+| Collection | Provider | Purpose |
+|---|---|---|
+| `Packages` | Azure Pipelines | Explicit package-to-pipeline mappings (`Project`, `DefinitionId`, `Installers`, optional YAML/JSON manifests). |
+| `PipelineSources` | Azure Pipelines | Multi-package auto-discovery from a pipeline's manifest artifact (`ManifestArtifactName`, `ManifestRootPath`). |
+| `FeedPackages` | Azure Artifacts | Explicit package mappings for `NuGet`, `Npm`, `PyPi`, and `Cargo` feeds (`Feed`, `FeedPackageName`, `Protocol`). |
+| `FeedSources` | Azure Artifacts | Auto-discovery across an Azure Artifacts feed (`Feed`, `Protocol`, `PackageNameQuery`, `MaxPackages`). |
+| `GitHubPackages` | GitHub Releases | Explicit package mappings for a `owner/repo` (`Repository`, `TagPattern`, `Installers`, `ManifestAssetPattern`). |
+| `GitHubSources` | GitHub Releases | Auto-discovery across a GitHub repository's releases (manifest assets or direct installer assets). |
+
+### Version Resolution (`VersionSource`)
+
+| Value | Behavior |
+|---|---|
+| `BuildNumber` | Uses the ADO build number or normalized GitHub release tag (leading `v` stripped). |
+| `BuildNumberRegex` | Extracts the first capture group (or full match) of `VersionRegex`. |
+| `PackageMetadata` | Prefers manifest `PackageVersion` or inspected MSIX/MSI/PE package version before falling back. |
+
+### Precedence
+
+When the same `PackageIdentifier` appears in multiple places, resolution follows this precedence order:
+
+1. Explicit `Packages`
+2. Explicit `FeedPackages`
+3. Explicit `GitHubPackages`
+4. Auto-discovered `PipelineSources`
+5. Auto-discovered `FeedSources`
+6. Auto-discovered `GitHubSources`

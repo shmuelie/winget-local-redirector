@@ -26,3 +26,5 @@
   - Minimal `OutputType=WinExe` Native AOT GUI launcher (`PublishAot=true`, `InvariantGlobalization=true`) that spawns `WingetRedirector.Server.exe --tray` with `CreateNoWindow = true` so Explorer/Start Menu/Startup launches never flash a console window.
 - **`packaging/`**:
   - `Package.appxmanifest.in`, `Generate-MsixAssets.ps1`, `Assets/*.png`, `dsc/*.dsc.resource.json`, `Stage-DscManifests.ps1`, and `New-MsixPackage.ps1` (`makepri` + `makeappx pack` + `makeappx bundle`) producing `win-x64`/`win-arm64` `.msix` packages (bundling Native AOT exes, adjacent native DLLs such as `msalruntime*.dll`, and root-level `*.dsc.resource.json` manifests) and `.msixbundle` with `wlr.exe` App Execution Alias and opt-in `windows.startupTask`.
+- **`docs/`**:
+  - DocFX (`modern` template) documentation site (`docs/docfx.json`, `docs/guides/*`, `docs/reference/*`, plus root `CHANGELOG.md` and `schemas/appsettings.schema.json`), built and deployed to GitHub Pages via `.github/workflows/docs.yml`.

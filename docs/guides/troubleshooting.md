@@ -1,0 +1,51 @@
+# Troubleshooting & Security
+
+## Security Architecture
+
+- **Loopback-only binding**: Kestrel enforces loopback HTTPS (`127.0.0.1` / `[::1]` / `localhost`) and rejects non-loopback or plain HTTP URLs at startup.
+- **No PATs in configuration**: Azure DevOps authentication uses local Windows Entra ID WAM broker tokens; GitHub authentication uses `gh auth token` or environment variables.
+- **Cross-host token isolation**: `Authorization: Bearer` headers are stripped before following redirects to Azure Storage SAS URLs or `objects.githubusercontent.com`.
+- **Optional caller authorization (`CallerHeaderSecret`)**: When set in `appsettings.json`, `/manifestSearch` and `/packageManifests/{id}` require the matching `Windows-Package-Manager` HTTP header (`winget source add ... --header "<secret>"`), and installer download URLs are signed with short-lived, domain-separated HMAC-SHA256 query tokens (`sig` + `exp`).
+- **No long-term binary caching**: Only SHA-256 hashes and extracted package metadata are persisted in `%LOCALAPPDATA%\winget-local-redirector\metadata-cache.json`.
+
+## Common Issues
+
+### WinGet fails with TLS / certificate error
+
+WinGet rejects untrusted localhost HTTPS certificates. Run:
+
+```powershell
+dotnet dev-certs https --trust
+```
+
+Verify the server is reachable over HTTPS:
+
+```powershell
+Invoke-RestMethod https://localhost:50443/information
+```
+
+### Azure DevOps authentication expired or wrong tenant
+
+Right-click the system-tray icon and select **Sign In / Refresh ADO Credentials** to trigger an interactive WAM sign-in across all configured tenants and invalidate stale discovery caches.
+
+### WinGet reports `source add` requires administrator privileges
+
+Registering or removing a WinGet source requires elevation:
+- From the tray icon: click **Add to WinGet Sources** (automatically prompts for UAC).
+- From a terminal: run `sudo wlr source add` or `wlr source add --elevate`.
+
+### Where are logs and config files stored?
+
+| Artifact | Default Path |
+|---|---|
+| User configuration | `%APPDATA%\winget-local-redirector\appsettings.json` |
+| Application logs | `%LOCALAPPDATA%\winget-local-redirector\logs\redirector.log` |
+| Metadata/SHA-256 cache | `%LOCALAPPDATA%\winget-local-redirector\metadata-cache.json` |
+
+Under an MSIX install, Desktop Bridge transparently redirects `%APPDATA%` / `%LOCALAPPDATA%` writes to the package's virtualized storage while preserving reads from existing unpackaged files.
+
+### Force refreshing builds or hashes
+
+Use the tray menu items:
+- **Refresh Build List** — clears timed discovery caches (builds, feed versions, GitHub releases) without wiping inspected SHA-256 metadata.
+- **Clear Metadata Cache** — clears both discovery caches and persisted `metadata-cache.json` SHA-256/metadata entries.

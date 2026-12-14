@@ -1,0 +1,12 @@
+- name: Getting Started
+  href: getting-started.md
+- name: Azure Pipelines
+  href: azure-pipelines.md
+- name: Azure Artifacts Feeds
+  href: azure-artifacts-feeds.md
+- name: GitHub Releases
+  href: github-releases.md
+- name: DSC v3 Configuration
+  href: dsc.md
+- name: Troubleshooting & Security
+  href: troubleshooting.md

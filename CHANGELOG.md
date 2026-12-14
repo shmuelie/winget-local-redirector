@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **DocFX GitHub Pages documentation site** (`docs/` + `.github/workflows/docs.yml`) covering Getting Started, Azure Pipelines, Azure Artifacts Feeds, GitHub Releases, DSC v3 resources, CLI reference, REST API endpoints, `appsettings.json` schema, and Troubleshooting/Security.
 - **CLI WinGet source management (`source add|remove|status`)**: Built-in `WinGetSourceManager` and `SourceCommandRunner` subcommands reading `SourceIdentifier`, `Port`, and `CallerHeaderSecret` from `appsettings.json` (with `--name`, `--url`, `--config`, `--explicit`, `--trust-level`, `--force`, `--elevate`, and `--json` options, never echoing secrets).
 - **Tray menu WinGet source actions**: Added **Add to WinGet Sources** and **Remove from WinGet Sources** directly to `TrayApplicationContext` with UAC elevation support, concurrent-click guarding, balloon notifications, and redacted clipboard balloon previews.
 - **JSON Schema for `appsettings.json`** (`schemas/appsettings.schema.json`, generated via `AppSettingsSchemaGenerator` / `--schema`), referenced via `"$schema"` in the default `appsettings.json` template and verified in `AppSettingsSchemaTests` to stay synchronized with `RedirectorOptions` and `RedirectorOptionsValidator`.

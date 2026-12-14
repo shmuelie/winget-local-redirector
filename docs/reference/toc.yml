@@ -1,0 +1,6 @@
+- name: CLI Reference
+  href: cli.md
+- name: Configuration Schema
+  href: configuration.md
+- name: REST API Endpoints
+  href: rest-api.md

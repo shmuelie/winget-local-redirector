@@ -1,0 +1,10 @@
+- name: Home
+  href: index.md
+- name: Guides
+  href: guides/
+- name: Reference
+  href: reference/
+- name: Changelog
+  href: ../CHANGELOG.md
+- name: GitHub
+  href: https://github.com/shmuelie/winget-local-redirector

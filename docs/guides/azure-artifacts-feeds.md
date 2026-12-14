@@ -1,0 +1,92 @@
+# Azure Artifacts Feeds
+
+WinGet Local Redirector can serve Windows binaries and installers stored in **Azure Artifacts** feeds (`NuGet`, `Npm`, `PyPi`, and `Cargo`) using your local Entra ID WAM credentials.
+
+## Supported Protocols
+
+| Protocol | Archive Format | Extracted Metadata | Transcoding / Streaming |
+|---|---|---|---|
+| `NuGet` | `.nupkg` (ZIP) | `.nuspec` (`id`, `version`, `authors`, `description`, `license`, `projectUrl`, `tags`) | Direct ZIP streaming, single-entry extraction, or `FolderPath` sub-zip synthesis |
+| `Npm` | `.tgz` (`.tar.gz`) | `package/package.json` (`name`, `version`, `author`, `description`, `license`, `keywords`) | On-the-fly deterministic `.tgz` → `.zip` transcoding (`StripArchiveRoot: true` strips `package/`) |
+| `PyPi` | `.whl` (ZIP) / `.tar.gz` | Feed package metadata | Direct ZIP streaming, single-entry extraction, or `.tar.gz` → `.zip` |
+| `Cargo` | `.crate` (`.tar.gz`) | Feed package metadata | On-the-fly deterministic `.crate` → `.zip` transcoding |
+| `Auto` | Detected from feed protocol | Protocol-appropriate | Automatically selects the matching protocol |
+
+## Feed Views (`@view`)
+
+Append `@<view>` to `Feed` (for example, `Tools-feed@Release`) to restrict discovery and version resolution to packages promoted into that Azure Artifacts view.
+
+## Explicit Feed Packages (`FeedPackages`)
+
+Example serving a multi-architecture portable CLI from a project-scoped NuGet feed:
+
+```json
+{
+  "Redirector": {
+    "FeedPackages": [
+      {
+        "PackageIdentifier": "Contoso.CliTool",
+        "Project": "MyProject",
+        "Feed": "Tools-feed",
+        "FeedPackageName": "Contoso.CliTool",
+        "Protocol": "Auto",
+        "VersionsCount": 3,
+        "Moniker": "clitool",
+        "Installers": [
+          {
+            "FolderPath": "/tools/x64",
+            "Architecture": "x64",
+            "InstallerType": "zip",
+            "NestedInstallerType": "portable",
+            "NestedInstallerFiles": [
+              {
+                "RelativeFilePath": "CliTool.exe",
+                "PortableCommandAlias": "clitool"
+              }
+            ]
+          },
+          {
+            "FolderPath": "/tools/arm64",
+            "Architecture": "arm64",
+            "InstallerType": "zip",
+            "NestedInstallerType": "portable",
+            "NestedInstallerFiles": [
+              {
+                "RelativeFilePath": "CliTool.exe",
+                "PortableCommandAlias": "clitool"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Omit `Project` for organization-scoped feeds.
+
+## Feed Auto-Discovery (`FeedSources`)
+
+Automatically discover packages from an Azure Artifacts feed:
+
+```json
+{
+  "Redirector": {
+    "FeedSources": [
+      {
+        "Project": "MyProject",
+        "Feed": "Tools-feed@Release",
+        "Protocol": "NuGet",
+        "PackageNameQuery": "Contoso",
+        "PackageIdentifierPrefix": "Contoso",
+        "MaxPackages": 25,
+        "VersionsCount": 2,
+        "IncludePrerelease": false
+      }
+    ]
+  }
+}
+```
+
+If an archive contains embedded WinGet YAML/JSON manifest files, they are automatically merged and validated.

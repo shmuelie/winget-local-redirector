@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "build": {
+    "content": [
+      {
+        "files": [
+          "**/*.md",
+          "**/toc.yml"
+        ],
+        "exclude": [
+          "_site/**"
+        ]
+      },
+      {
+        "src": "..",
+        "files": [
+          "CHANGELOG.md"
+        ]
+      }
+    ],
+    "resource": [
+      {
+        "src": "../assets",
+        "files": [
+          "icon.png",
+          "icon.svg"
+        ],
+        "dest": "images"
+      },
+      {
+        "src": "../src/WingetRedirector.Server/Assets",
+        "files": [
+          "app.ico"
+        ],
+        "dest": "images"
+      },
+      {
+        "src": "../schemas",
+        "files": [
+          "appsettings.schema.json"
+        ],
+        "dest": "schemas"
+      }
+    ],
+    "output": "_site",
+    "template": [
+      "default",
+      "modern"
+    ],
+    "globalMetadata": {
+      "_appTitle": "WinGet Local Redirector",
+      "_appName": "WinGet Local Redirector",
+      "_appLogoPath": "images/icon.png",
+      "_appFaviconPath": "images/app.ico",
+      "_appFooter": "WinGet Local Redirector — MIT License",
+      "_enableSearch": true,
+      "_enableNewTab": true,
+      "_gitContribute": {
+        "repo": "https://github.com/shmuelie/winget-local-redirector",
+        "branch": "main"
+      }
+    }
+  }
+}
