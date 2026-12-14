@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 - **DocFX GitHub Pages documentation site** (`docs/` + `.github/workflows/docs.yml`) covering Getting Started, Azure Pipelines, Azure Artifacts Feeds, GitHub Releases, DSC v3 resources, CLI reference, REST API endpoints, `appsettings.json` schema, and Troubleshooting/Security.
 - **CLI WinGet source management (`source add|remove|status`)**: Built-in `WinGetSourceManager` and `SourceCommandRunner` subcommands reading `SourceIdentifier`, `Port`, and `CallerHeaderSecret` from `appsettings.json` (with `--name`, `--url`, `--config`, `--explicit`, `--trust-level`, `--force`, `--elevate`, and `--json` options, never echoing secrets).
@@ -78,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.1.3...v0.2.0
