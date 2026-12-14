@@ -45,12 +45,13 @@
     "output": "_site",
     "template": [
       "default",
-      "modern"
+      "modern",
+      "template"
     ],
     "globalMetadata": {
       "_appTitle": "WinGet Local Redirector",
       "_appName": "WinGet Local Redirector",
-      "_appLogoPath": "images/icon.png",
+      "_appLogoPath": "images/icon.svg",
       "_appFaviconPath": "images/app.ico",
       "_appFooter": "WinGet Local Redirector — MIT License",
       "_enableSearch": true,
