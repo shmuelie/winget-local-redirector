@@ -10,6 +10,31 @@ public enum VersionSourceMode
     PackageMetadata = 2,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<AdoBuildReason>))]
+public enum AdoBuildReason
+{
+    Manual = 0,
+    IndividualCI = 1,
+    BatchedCI = 2,
+    Schedule = 3,
+    PullRequest = 4,
+    BuildCompletion = 5,
+    ResourceTrigger = 6,
+    ValidateShelveset = 7,
+    CheckInShelveset = 8,
+    Triggered = 9,
+    All = 10,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<AdoBuildResult>))]
+public enum AdoBuildResult
+{
+    Succeeded = 0,
+    PartiallySucceeded = 1,
+    Failed = 2,
+    Canceled = 3,
+}
+
 public sealed class PackageMappingConfig
 {
     public string PackageIdentifier { get; set; } = string.Empty;
@@ -45,6 +70,20 @@ public sealed class PackageMappingConfig
     public int DefinitionId { get; set; }
 
     public string? Branch { get; set; }
+
+    public List<string>? BuildTags { get; set; }
+
+    public List<AdoBuildReason>? BuildReasons { get; set; }
+
+    public List<AdoBuildResult>? BuildResults { get; set; }
+
+    public string? BuildNumberPattern { get; set; }
+
+    public string? BuildNumberRegex { get; set; }
+
+    public List<string>? RequiredStages { get; set; }
+
+    public bool AllowStageWarnings { get; set; } = false;
 
     public string? Channel { get; set; }
 

@@ -23,6 +23,33 @@ internal sealed class AdoBuildDto
     public string? SourceBranch { get; set; }
 }
 
+internal sealed class AdoTimelineResponse
+{
+    [JsonPropertyName("records")]
+    public List<AdoTimelineRecordDto>? Records { get; set; }
+}
+
+internal sealed class AdoTimelineRecordDto
+{
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+
+    [JsonPropertyName("identifier")]
+    public string? Identifier { get; set; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("state")]
+    public string? State { get; set; }
+
+    [JsonPropertyName("result")]
+    public string? Result { get; set; }
+}
+
 internal sealed class AdoArtifactsListResponse
 {
     [JsonPropertyName("value")]
@@ -79,6 +106,7 @@ internal sealed class AdoBuildArtifactFileBlobDto
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(AdoBuildsResponse))]
+[JsonSerializable(typeof(AdoTimelineResponse))]
 [JsonSerializable(typeof(AdoArtifactsListResponse))]
 [JsonSerializable(typeof(AdoArtifactDto))]
 [JsonSerializable(typeof(AdoBuildArtifactFilesResponse))]

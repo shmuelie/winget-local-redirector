@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Core.Ado;
 
@@ -45,18 +46,52 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
     public async Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
         AdoOrgContext org,
-        string project,
-        int definitionId,
-        string? branchName,
-        int top,
+        AdoBuildQuery query,
         CancellationToken cancellationToken = default)
     {
-        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
-        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={definitionId}&resultFilter=succeeded&$top={Math.Max(1, top)}&queryOrder=finishTimeDescending&api-version=7.1");
-        string? normalizedBranch = NormalizeBranch(branchName);
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, query.Project);
+        List<string> buildResults = query.BuildResults?
+            .Distinct()
+            .Select(ToAdoResultFilterValue)
+            .ToList() ?? [];
+        if (buildResults.Count == 0)
+        {
+            buildResults = ["succeeded"];
+        }
+
+        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={query.DefinitionId}&statusFilter=completed&resultFilter={Uri.EscapeDataString(string.Join(",", buildResults))}&$top={Math.Max(1, query.Top)}&queryOrder=finishTimeDescending&api-version=7.1");
+        string? normalizedBranch = NormalizeBranch(query.BranchName);
         if (!string.IsNullOrWhiteSpace(normalizedBranch))
         {
             url.Append($"&branchName={Uri.EscapeDataString(normalizedBranch)}");
+        }
+
+        List<string> buildTags = query.BuildTags?
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(tag => tag.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+        if (buildTags.Count > 0)
+        {
+            url.Append($"&tagFilters={Uri.EscapeDataString(string.Join(",", buildTags))}");
+        }
+
+        List<string> buildReasons = query.BuildReasons?
+            .Distinct()
+            .Select(ToAdoReasonFilterValue)
+            .ToList() ?? [];
+        if (buildReasons.Count > 0)
+        {
+            url.Append($"&reasonFilter={Uri.EscapeDataString(string.Join(",", buildReasons))}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.BuildNumberPattern))
+        {
+            string trimmedPattern = query.BuildNumberPattern.Trim();
+            if (IsAdoServerSideBuildNumberPattern(trimmedPattern))
+            {
+                url.Append($"&buildNumber={Uri.EscapeDataString(trimmedPattern)}");
+            }
         }
 
         using HttpResponseMessage response = await SendAuthenticatedGetAsync(
@@ -73,6 +108,32 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
         return parsed?.Value?
             .Select(b => new AdoBuildInfo(b.Id, b.BuildNumber ?? b.Id.ToString(), b.FinishTime, b.SourceBranch))
+            .ToList() ?? [];
+    }
+
+    public async Task<IReadOnlyList<AdoTimelineRecord>> GetBuildTimelineAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken = default)
+    {
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+        string url = $"{baseUrl}/_apis/build/builds/{buildId}/timeline?api-version=7.1";
+
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            url,
+            HttpCompletionOption.ResponseContentRead,
+            acceptHeader: "application/json",
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        AdoTimelineResponse? parsed = await response.Content
+            .ReadFromJsonAsync(AdoJsonContext.Default.AdoTimelineResponse, cancellationToken)
+            .ConfigureAwait(false);
+
+        return parsed?.Records?
+            .Select(r => new AdoTimelineRecord(r.Id, r.Type, r.Identifier, r.Name, r.State, r.Result))
             .ToList() ?? [];
     }
 
@@ -470,6 +531,37 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
         return branch.StartsWith("refs/", StringComparison.OrdinalIgnoreCase) ? branch : $"refs/heads/{branch}";
     }
+
+    private static bool IsAdoServerSideBuildNumberPattern(string pattern)
+    {
+        if (pattern.Contains('?', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        int starIndex = pattern.IndexOf('*', StringComparison.Ordinal);
+        return starIndex < 0 || starIndex == pattern.Length - 1;
+    }
+
+    private static string ToAdoReasonFilterValue(AdoBuildReason reason)
+        => reason switch
+        {
+            AdoBuildReason.IndividualCI => "individualCI",
+            AdoBuildReason.BatchedCI => "batchedCI",
+            AdoBuildReason.PullRequest => "pullRequest",
+            AdoBuildReason.BuildCompletion => "buildCompletion",
+            AdoBuildReason.ResourceTrigger => "resourceTrigger",
+            AdoBuildReason.ValidateShelveset => "validateShelveset",
+            AdoBuildReason.CheckInShelveset => "checkInShelveset",
+            _ => char.ToLowerInvariant(reason.ToString()[0]) + reason.ToString()[1..],
+        };
+
+    private static string ToAdoResultFilterValue(AdoBuildResult result)
+        => result switch
+        {
+            AdoBuildResult.PartiallySucceeded => "partiallySucceeded",
+            _ => char.ToLowerInvariant(result.ToString()[0]) + result.ToString()[1..],
+        };
 
     private static string NormalizeArtifactPath(string path)
     {
