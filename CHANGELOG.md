@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
+- **Graceful startup without HTTPS dev certificate & tray installation (`#10`)**: Starts in the system tray in a clear degraded (server stopped) state instead of crashing when no trusted localhost HTTPS certificate is installed, adds an **Install & Trust HTTPS Certificate** tray menu action (`dotnet dev-certs https --trust` with a self-contained `CertificateRequest` fallback for standalone ZIP/MSIX users without the .NET SDK) that starts Kestrel automatically once trusted, updates the tray tooltip live, and prints actionable guidance in `--console`/`--headless` mode.
+- **Azure Pipelines build filtering (`#11`, `#13`)**: Adds optional `BuildTags` (`tagFilters`), `BuildReasons` (`reasonFilter`), `BuildNumberPattern`/`BuildNumberRegex`, wildcard `Branch` glob matching (preserving `RequireBranchFilter`), `BuildResults` (`Succeeded`, `PartiallySucceeded`, `Failed`, `Canceled`), `RequiredStages` + `AllowStageWarnings` (verified via the ADO build timeline API), and artifact-presence eligibility skipping with bounded over-fetching and discovery cache-key isolation across `Packages`, `PipelineSources`, JSON Schema, and DSC v3 resources.
+- **Azure Artifacts feed & GitHub Releases filtering (`#12`)**: Adds `VersionPattern`, `ExcludeVersionPattern`, `VersionFilterRegex`, `PackageNamePattern`, and `ExcludedPackageIdentifiers` for `FeedPackages`/`FeedSources`, plus `ExcludeTagPattern`, `TagRegex`, `ReleaseNamePattern`, `TargetBranch` (`target_commitish`), `ExcludedPackageIdentifiers`, and bounded same-host HTTPS pagination in `GitHubReleasesClient` for `GitHubPackages`/`GitHubSources`, wired through validation, JSON Schema, and DSC v3 resources.
 - Product privacy policy (`PRIVACY.md`, published to GitHub Pages at `PRIVACY.html`) covering local credentials, metadata cache, log rotation, retention/deletion, and network disclosures.
 - MIT `LICENSE` file at repository root.
 - Automated `microsoft/winget-pkgs` update job (`winget`) in `.github/workflows/release.yml` for `Shmuelie.WinGetLocalRedirector` (gated when `WINGET_TOKEN` secret is configured), plus `winget install Shmuelie.WinGetLocalRedirector` documentation.
+
+### Security
+- Upgrade `YamlDotNet` and `Vecc.YamlDotNet.Analyzers.StaticGenerator` to `18.1.2` to address `GHSA-r5w3-c3gf-w53h` (`CVE-2026-142212`).
 
 ## [0.5.0] - 2026-12-14
 
@@ -85,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.2.0...v0.3.0
