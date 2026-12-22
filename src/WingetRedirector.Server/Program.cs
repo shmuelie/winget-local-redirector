@@ -84,10 +84,35 @@ public static class Program
 
         if (consoleMode)
         {
+            WebApplication? consoleApp = null;
             try
             {
-                WebApplication app = BuildWebApplication(filteredArgs, useTrayParentWindow: false);
-                app.Run();
+                var certManager = new HttpsCertificateManager();
+                consoleApp = BuildWebApplicationInternal(
+                    filteredArgs,
+                    useTrayParentWindow: false,
+                    configureBuilder: null,
+                    suppressConsoleLogging: false,
+                    sharedWindowProvider: null,
+                    certificateManager: certManager);
+
+                HttpsCertificateCheckResult certCheck = certManager.Inspect(consoleApp.Configuration);
+                if (certCheck.Status == HttpsCertificateStatus.Missing)
+                {
+                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck.Status);
+                    TryWriteStartupError(new InvalidOperationException(guidance));
+                    Console.Error.WriteLine($"WinGet Local Redirector cannot start: {guidance}");
+                    return 1;
+                }
+
+                if (certCheck.Status == HttpsCertificateStatus.PresentButUntrusted)
+                {
+                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck.Status);
+                    consoleApp.Logger.LogWarning("{Guidance}", guidance);
+                    Console.Error.WriteLine($"Warning: {guidance}");
+                }
+
+                consoleApp.Run();
                 return 0;
             }
             catch (Exception ex)
@@ -95,6 +120,13 @@ public static class Program
                 TryWriteStartupError(ex);
                 Console.Error.WriteLine($"WinGet Local Redirector failed to start: {ex.Message}");
                 return 1;
+            }
+            finally
+            {
+                if (consoleApp is not null)
+                {
+                    consoleApp.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
             }
         }
 
@@ -125,16 +157,65 @@ public static class Program
             return 0;
         }
 
+        var windowProvider = new TrayParentWindowProvider();
+        var trayCertManager = new HttpsCertificateManager();
         WebApplication? trayApp = null;
+        TrayApplicationContext? context = null;
+        bool initialServerRunning = false;
         try
         {
-            trayApp = BuildWebApplication(filteredArgs, useTrayParentWindow: true, suppressConsoleLogging: trayWorkerMode);
-            TrayParentWindowProvider windowProvider = (TrayParentWindowProvider)trayApp.Services.GetRequiredService<IParentWindowProvider>();
+            trayApp = BuildWebApplicationInternal(
+                filteredArgs,
+                useTrayParentWindow: true,
+                configureBuilder: null,
+                suppressConsoleLogging: trayWorkerMode,
+                sharedWindowProvider: windowProvider,
+                certificateManager: trayCertManager);
 
-            trayApp.StartAsync().GetAwaiter().GetResult();
+            HttpsCertificateCheckResult certCheck = trayCertManager.Inspect(trayApp.Configuration);
+            if (certCheck.Status is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured)
+            {
+                trayApp.StartAsync().GetAwaiter().GetResult();
+                initialServerRunning = true;
+            }
+            else
+            {
+                trayApp.Logger.LogWarning(
+                    "Starting tray host in degraded mode ({Status}): {Guidance}",
+                    certCheck.Status,
+                    HttpsCertificateManager.FormatActionableGuidance(certCheck.Status));
+            }
+
+            context = new TrayApplicationContext(
+                trayApp,
+                windowProvider,
+                DefaultUserConfigPath,
+                DefaultLogFilePath,
+                initialServerRunning: initialServerRunning,
+                initialCertificateStatus: certCheck.Status,
+                startServerAsync: async ct =>
+                {
+                    WebApplication startedApp = BuildWebApplicationInternal(
+                        filteredArgs,
+                        useTrayParentWindow: true,
+                        configureBuilder: null,
+                        suppressConsoleLogging: trayWorkerMode,
+                        sharedWindowProvider: windowProvider,
+                        certificateManager: trayCertManager);
+                    try
+                    {
+                        await startedApp.StartAsync(ct).ConfigureAwait(false);
+                        return startedApp;
+                    }
+                    catch
+                    {
+                        await startedApp.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
+                },
+                certificateManager: trayCertManager);
+
             SignalStartupEvent(startupEventName);
-
-            using var context = new TrayApplicationContext(trayApp, windowProvider, DefaultUserConfigPath, DefaultLogFilePath);
             context.RunMessageLoop();
             return 0;
         }
@@ -152,7 +233,10 @@ public static class Program
         }
         finally
         {
-            ShutdownTrayHost(trayApp);
+            WebApplication? activeApp = context?.CurrentApp ?? trayApp;
+            bool wasRunning = context?.IsServerRunning ?? initialServerRunning;
+            context?.Dispose();
+            ShutdownTrayHost(activeApp, wasRunning);
         }
     }
 
@@ -240,21 +324,24 @@ public static class Program
         return 0;
     }
 
-    internal static void ShutdownTrayHost(WebApplication? trayApp)
+    internal static void ShutdownTrayHost(WebApplication? trayApp, bool stopServer = true)
     {
         if (trayApp is null)
         {
             return;
         }
 
-        // Clear WinForms SynchronizationContext before async teardown so StopAsync/DisposeAsync cannot deadlock on the exited UI loop.
+        // Clear SynchronizationContext before async teardown so StopAsync/DisposeAsync cannot deadlock on the exited UI loop.
         SynchronizationContext.SetSynchronizationContext(null);
         try
         {
             Task.Run(async () =>
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await trayApp.StopAsync(cts.Token).ConfigureAwait(false);
+                if (stopServer)
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await trayApp.StopAsync(cts.Token).ConfigureAwait(false);
+                }
                 await trayApp.DisposeAsync().ConfigureAwait(false);
             }).Wait(TimeSpan.FromSeconds(7));
         }
@@ -345,6 +432,21 @@ public static class Program
         bool useTrayParentWindow = false,
         Action<WebApplicationBuilder>? configureBuilder = null,
         bool suppressConsoleLogging = false)
+        => BuildWebApplicationInternal(
+            args,
+            useTrayParentWindow,
+            configureBuilder,
+            suppressConsoleLogging,
+            sharedWindowProvider: null,
+            certificateManager: null);
+
+    internal static WebApplication BuildWebApplicationInternal(
+        string[] args,
+        bool useTrayParentWindow,
+        Action<WebApplicationBuilder>? configureBuilder,
+        bool suppressConsoleLogging,
+        TrayParentWindowProvider? sharedWindowProvider,
+        HttpsCertificateManager? certificateManager)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -376,7 +478,11 @@ public static class Program
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, WinGetJsonContext.Default);
         });
 
-        if (useTrayParentWindow)
+        if (sharedWindowProvider is not null)
+        {
+            builder.Services.AddSingleton<IParentWindowProvider>(sharedWindowProvider);
+        }
+        else if (useTrayParentWindow)
         {
             builder.Services.AddSingleton<IParentWindowProvider, TrayParentWindowProvider>();
         }
@@ -398,7 +504,8 @@ public static class Program
             else if (!builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
             {
                 int port = builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443;
-                X509Certificate2? devCert = FindAspNetDevCertificate();
+                HttpsCertificateManager certMgr = certificateManager ?? new HttpsCertificateManager();
+                X509Certificate2? devCert = certMgr.FindAspNetDevCertificate(out _);
                 builder.WebHost.ConfigureKestrel(kestrel =>
                 {
                     kestrel.Listen(IPAddress.Loopback, port, listen =>
@@ -505,34 +612,5 @@ public static class Program
             Console.Error.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx.Message}");
             System.Diagnostics.Debug.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx}");
         }
-    }
-
-    private static X509Certificate2? FindAspNetDevCertificate()
-    {
-        const string aspNetDevCertOid = "1.3.6.1.4.1.311.84.1.1";
-        HashSet<string> trustedThumbprints = new(StringComparer.OrdinalIgnoreCase);
-        foreach (StoreLocation location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
-        {
-            using var rootStore = new X509Store(StoreName.Root, location);
-            rootStore.Open(OpenFlags.ReadOnly);
-            foreach (X509Certificate2 cert in rootStore.Certificates)
-            {
-                trustedThumbprints.Add(cert.Thumbprint);
-            }
-        }
-
-        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
-        store.Open(OpenFlags.ReadOnly);
-        DateTimeOffset now = DateTimeOffset.UtcNow;
-
-        return store.Certificates
-            .OfType<X509Certificate2>()
-            .Where(c => c.HasPrivateKey
-                && c.NotBefore <= now
-                && c.NotAfter >= now
-                && c.Extensions.OfType<X509Extension>().Any(e => e.Oid?.Value == aspNetDevCertOid))
-            .OrderByDescending(c => trustedThumbprints.Contains(c.Thumbprint))
-            .ThenByDescending(c => c.NotAfter)
-            .FirstOrDefault();
     }
 }
