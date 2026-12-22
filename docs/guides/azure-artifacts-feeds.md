@@ -31,6 +31,9 @@ Example serving a multi-architecture portable CLI from a project-scoped NuGet fe
         "FeedPackageName": "Contoso.CliTool",
         "Protocol": "Auto",
         "VersionsCount": 3,
+        "VersionPattern": "2.*",
+        "ExcludeVersionPattern": "*-rc.*",
+        "VersionFilterRegex": "^(?<version>2\\.[0-9]+\\.[0-9]+)$",
         "Moniker": "clitool",
         "Installers": [
           {
@@ -79,9 +82,15 @@ Automatically discover packages from an Azure Artifacts feed:
         "Feed": "Tools-feed@Release",
         "Protocol": "NuGet",
         "PackageNameQuery": "Contoso",
+        "PackageNamePattern": "Contoso.*",
         "PackageIdentifierPrefix": "Contoso",
+        "AllowedPackageIdentifiers": [ "Contoso.Tool*" ],
+        "ExcludedPackageIdentifiers": [ "Contoso.Tool.Legacy*" ],
         "MaxPackages": 25,
         "VersionsCount": 2,
+        "VersionPattern": "2.*",
+        "ExcludeVersionPattern": "*-preview.*",
+        "VersionFilterRegex": "^2\\.",
         "IncludePrerelease": false
       }
     ]
@@ -90,3 +99,11 @@ Automatically discover packages from an Azure Artifacts feed:
 ```
 
 If an archive contains embedded WinGet YAML/JSON manifest files, they are automatically merged and validated.
+
+## Feed Filtering Options
+
+- `VersionPattern`: include only versions matching a glob (`2.*`, `*-rc.*`).
+- `ExcludeVersionPattern`: remove versions matching a glob exclusion.
+- `VersionFilterRegex`: apply regex filtering to the feed version string.
+- `PackageNamePattern` (`FeedSources`): glob include filter for discovered feed package names.
+- `ExcludedPackageIdentifiers` (`FeedSources`): glob/exact package identifier blocklist applied after allowlist checks.

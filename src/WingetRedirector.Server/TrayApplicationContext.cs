@@ -9,52 +9,108 @@ using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Server;
 
+internal sealed record TrayMenuState(
+    string AppVersion,
+    bool ServerRunning,
+    HttpsCertificateStatus CertificateStatus,
+    string ServerUrl,
+    int PackageCount,
+    int SourceCount,
+    int InspectedEntryCount,
+    bool SourceOperationInProgress,
+    bool CertificateOperationInProgress);
+
+internal sealed record TrayCertificateTransitionResult(
+    bool ServerStarted,
+    string BalloonMessage,
+    TrayBalloonSeverity BalloonSeverity,
+    HttpsCertificateStatus UpdatedCertificateStatus);
+
 internal sealed class TrayApplicationContext : IDisposable
 {
-    private const int MenuStatus = 1;
-    private const int MenuAddWinGetSource = 2;
-    private const int MenuRemoveWinGetSource = 3;
-    private const int MenuCopyCommand = 4;
-    private const int MenuSignIn = 5;
-    private const int MenuOpenConfig = 6;
-    private const int MenuOpenLogs = 7;
-    private const int MenuRefreshBuilds = 8;
-    private const int MenuClearCache = 9;
-    private const int MenuExit = 10;
+    internal const int MenuStatus = 1;
+    internal const int MenuAddWinGetSource = 2;
+    internal const int MenuRemoveWinGetSource = 3;
+    internal const int MenuCopyCommand = 4;
+    internal const int MenuSignIn = 5;
+    internal const int MenuOpenConfig = 6;
+    internal const int MenuOpenLogs = 7;
+    internal const int MenuRefreshBuilds = 8;
+    internal const int MenuClearCache = 9;
+    internal const int MenuExit = 10;
+    internal const int MenuInstallHttpsCert = 11;
 
-    private readonly WebApplication _app;
-    private readonly ILogger<TrayApplicationContext> _logger;
+    private readonly Lock _stateLock = new();
+    private WebApplication _app;
+    private bool _serverRunning;
+    private HttpsCertificateStatus _certificateStatus;
+    private ILogger<TrayApplicationContext> _logger;
     private readonly string _userConfigPath;
     private readonly string _logFilePath;
     private readonly nint _ownedIconHandle;
     private readonly Win32TrayHost _trayHost;
     private readonly WinGetSourceManager _sourceManager;
+    private readonly HttpsCertificateManager _certificateManager;
+    private readonly Func<CancellationToken, Task<WebApplication>>? _startServerAsync;
     private int _sourceOpInProgress;
+    private int _certOpInProgress;
 
     public TrayApplicationContext(
         WebApplication app,
         TrayParentWindowProvider windowProvider,
         string userConfigPath,
         string logFilePath,
-        WinGetSourceManager? sourceManager = null)
+        WinGetSourceManager? sourceManager = null,
+        bool initialServerRunning = true,
+        HttpsCertificateStatus initialCertificateStatus = HttpsCertificateStatus.Trusted,
+        Func<CancellationToken, Task<WebApplication>>? startServerAsync = null,
+        HttpsCertificateManager? certificateManager = null)
     {
         _app = app;
+        _serverRunning = initialServerRunning;
+        _certificateStatus = initialCertificateStatus;
         _userConfigPath = userConfigPath;
         _logFilePath = logFilePath;
         _sourceManager = sourceManager ?? new WinGetSourceManager();
+        _certificateManager = certificateManager ?? new HttpsCertificateManager();
+        _startServerAsync = startServerAsync;
         _logger = app.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
 
         _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
 
-        string serverUrl = ResolveDisplayServerUrl();
-        string trayTitle = $"WinGet Local Redirector ({serverUrl})";
-        if (trayTitle.Length > 127)
-        {
-            trayTitle = trayTitle[..127];
-        }
-
+        string trayTitle = FormatTrayTooltip(_serverRunning, ResolveDisplayServerUrl(), _certificateStatus);
         _trayHost = new Win32TrayHost(trayTitle, _ownedIconHandle, BuildMenuItems, HandleMenuCommand);
         windowProvider.SetWindowHandle(_trayHost.WindowHandle);
+
+        if (!_serverRunning)
+        {
+            string startupMessage = _certificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                ? "Localhost HTTPS certificate is untrusted and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'."
+                : "No localhost HTTPS certificate was found and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'.";
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Warning);
+        }
+    }
+
+    internal WebApplication CurrentApp
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _app;
+            }
+        }
+    }
+
+    internal bool IsServerRunning
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _serverRunning;
+            }
+        }
     }
 
     public void RunMessageLoop() => _trayHost.RunMessageLoop();
@@ -74,38 +130,164 @@ internal sealed class TrayApplicationContext : IDisposable
         return Win32IconLoader.TryLoadFromIcoStream(stream, out iconHandle, out width, out height);
     }
 
-    private IReadOnlyList<TrayMenuItem> BuildMenuItems()
+    internal static string FormatTrayTooltip(
+        bool serverRunning,
+        string serverUrl,
+        HttpsCertificateStatus certificateStatus)
     {
-        RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-        IMetadataCache cache = _app.Services.GetRequiredService<IMetadataCache>();
-        int pkgCount = opts.Packages.Count + opts.FeedPackages.Count + opts.GitHubPackages.Count;
-        int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count + opts.GitHubSources.Count;
-        string statusText = $"v{Program.AppVersion} | {ResolveDisplayServerUrl()} | {pkgCount} pkg(s), {sourceCount} source(s) | {cache.InspectedEntryCount} cached";
+        string title = serverRunning
+            ? $"WinGet Local Redirector ({serverUrl})"
+            : certificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                ? "WinGet Local Redirector (HTTPS certificate untrusted - stopped)"
+                : "WinGet Local Redirector (HTTPS certificate required - stopped)";
+        return title.Length > 127 ? title[..127] : title;
+    }
 
-        bool sourceBusy = Volatile.Read(ref _sourceOpInProgress) != 0;
+    internal static IReadOnlyList<TrayMenuItem> BuildMenuItems(TrayMenuState state)
+    {
+        string statusText = state.ServerRunning
+            ? $"v{state.AppVersion} | {state.ServerUrl} | {state.PackageCount} pkg(s), {state.SourceCount} source(s) | {state.InspectedEntryCount} cached"
+            : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped)"
+                : $"v{state.AppVersion} | HTTPS certificate required (server stopped)";
 
-        return
+        List<TrayMenuItem> items =
         [
             new TrayMenuItem(MenuStatus, statusText, IsEnabled: false),
             new TrayMenuItem(0, null, IsSeparator: true),
-            new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: !sourceBusy),
-            new TrayMenuItem(MenuRemoveWinGetSource, "Remove from WinGet Sources", IsEnabled: !sourceBusy),
-            new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add' Command"),
-            new TrayMenuItem(0, null, IsSeparator: true),
-            new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"),
-            new TrayMenuItem(MenuOpenConfig, "Open User Config"),
-            new TrayMenuItem(MenuOpenLogs, "Open Logs"),
-            new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"),
-            new TrayMenuItem(MenuClearCache, "Clear Metadata Cache"),
-            new TrayMenuItem(0, null, IsSeparator: true),
-            new TrayMenuItem(MenuExit, "Exit"),
         ];
+
+        if (!state.ServerRunning)
+        {
+            items.Add(new TrayMenuItem(
+                MenuInstallHttpsCert,
+                state.CertificateOperationInProgress
+                    ? "Installing & Trusting HTTPS Certificate..."
+                    : "Install & Trust HTTPS Certificate",
+                IsEnabled: !state.CertificateOperationInProgress));
+            items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+        }
+
+        items.Add(new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: state.ServerRunning && !state.SourceOperationInProgress));
+        items.Add(new TrayMenuItem(MenuRemoveWinGetSource, "Remove from WinGet Sources", IsEnabled: !state.SourceOperationInProgress));
+        items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add' Command"));
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+
+        if (state.ServerRunning && state.CertificateStatus != HttpsCertificateStatus.CustomConfigured)
+        {
+            items.Add(new TrayMenuItem(
+                MenuInstallHttpsCert,
+                state.CertificateOperationInProgress
+                    ? "Installing & Trusting HTTPS Certificate..."
+                    : "Install & Trust HTTPS Certificate",
+                IsEnabled: !state.CertificateOperationInProgress));
+        }
+
+        items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"));
+        items.Add(new TrayMenuItem(MenuOpenConfig, "Open User Config"));
+        items.Add(new TrayMenuItem(MenuOpenLogs, "Open Logs"));
+        items.Add(new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"));
+        items.Add(new TrayMenuItem(MenuClearCache, "Clear Metadata Cache"));
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+        items.Add(new TrayMenuItem(MenuExit, "Exit"));
+
+        return items;
+    }
+
+    internal static async Task<TrayCertificateTransitionResult> ExecuteInstallAndStartAsync(
+        bool currentlyRunning,
+        HttpsCertificateStatus currentStatus,
+        Func<CancellationToken, Task<HttpsCertificateInstallResult>> installCertificateAsync,
+        Func<CancellationToken, Task<string>> startOrRestartServerAsync,
+        CancellationToken cancellationToken = default)
+    {
+        HttpsCertificateInstallResult installResult = await installCertificateAsync(cancellationToken).ConfigureAwait(false);
+
+        if (installResult.Status == HttpsCertificateInstallStatus.Cancelled)
+        {
+            return new TrayCertificateTransitionResult(
+                ServerStarted: false,
+                BalloonMessage: installResult.Message,
+                BalloonSeverity: TrayBalloonSeverity.Warning,
+                UpdatedCertificateStatus: currentStatus);
+        }
+
+        if (installResult.Status == HttpsCertificateInstallStatus.Failed)
+        {
+            return new TrayCertificateTransitionResult(
+                ServerStarted: false,
+                BalloonMessage: installResult.Message,
+                BalloonSeverity: TrayBalloonSeverity.Error,
+                UpdatedCertificateStatus: currentStatus);
+        }
+
+        if (installResult.Status == HttpsCertificateInstallStatus.AlreadyTrusted && currentlyRunning)
+        {
+            return new TrayCertificateTransitionResult(
+                ServerStarted: false,
+                BalloonMessage: installResult.Message,
+                BalloonSeverity: TrayBalloonSeverity.Info,
+                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted);
+        }
+
+        try
+        {
+            string url = await startOrRestartServerAsync(cancellationToken).ConfigureAwait(false);
+            string verb = currentlyRunning ? "restarted" : "started";
+            return new TrayCertificateTransitionResult(
+                ServerStarted: true,
+                BalloonMessage: $"HTTPS certificate trusted and server {verb} at {url}.",
+                BalloonSeverity: TrayBalloonSeverity.Info,
+                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted);
+        }
+        catch (Exception ex)
+        {
+            return new TrayCertificateTransitionResult(
+                ServerStarted: false,
+                BalloonMessage: $"HTTPS certificate was trusted, but the server failed to start: {ex.Message}",
+                BalloonSeverity: TrayBalloonSeverity.Error,
+                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted);
+        }
+    }
+
+    private IReadOnlyList<TrayMenuItem> BuildMenuItems()
+    {
+        WebApplication app;
+        bool serverRunning;
+        HttpsCertificateStatus certStatus;
+        lock (_stateLock)
+        {
+            app = _app;
+            serverRunning = _serverRunning;
+            certStatus = _certificateStatus;
+        }
+
+        RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+        IMetadataCache cache = app.Services.GetRequiredService<IMetadataCache>();
+        int pkgCount = opts.Packages.Count + opts.FeedPackages.Count + opts.GitHubPackages.Count;
+        int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count + opts.GitHubSources.Count;
+
+        var state = new TrayMenuState(
+            AppVersion: Program.AppVersion,
+            ServerRunning: serverRunning,
+            CertificateStatus: certStatus,
+            ServerUrl: ResolveDisplayServerUrl(app),
+            PackageCount: pkgCount,
+            SourceCount: sourceCount,
+            InspectedEntryCount: cache.InspectedEntryCount,
+            SourceOperationInProgress: Volatile.Read(ref _sourceOpInProgress) != 0,
+            CertificateOperationInProgress: Volatile.Read(ref _certOpInProgress) != 0);
+
+        return BuildMenuItems(state);
     }
 
     private void HandleMenuCommand(int commandId)
     {
         switch (commandId)
         {
+            case MenuInstallHttpsCert:
+                _ = InstallAndTrustCertificateAsync();
+                break;
             case MenuAddWinGetSource:
                 _ = AddWinGetSourceAsync();
                 break;
@@ -136,6 +318,104 @@ internal sealed class TrayApplicationContext : IDisposable
         }
     }
 
+    private async Task InstallAndTrustCertificateAsync()
+    {
+        if (Interlocked.Exchange(ref _certOpInProgress, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            bool currentlyRunning;
+            HttpsCertificateStatus currentStatus;
+            lock (_stateLock)
+            {
+                currentlyRunning = _serverRunning;
+                currentStatus = _certificateStatus;
+            }
+
+            TrayCertificateTransitionResult transition = await ExecuteInstallAndStartAsync(
+                currentlyRunning,
+                currentStatus,
+                ct => Task.Run(() => _certificateManager.InstallAndTrustAsync(ct), ct),
+                StartOrRestartServerAsync).ConfigureAwait(false);
+
+            bool runningNow;
+            string displayUrl;
+            HttpsCertificateStatus statusNow;
+            lock (_stateLock)
+            {
+                _certificateStatus = transition.UpdatedCertificateStatus;
+                runningNow = _serverRunning;
+                statusNow = _certificateStatus;
+                displayUrl = ResolveDisplayServerUrl(_app);
+            }
+
+            _trayHost.UpdateTooltip(FormatTrayTooltip(runningNow, displayUrl, statusNow));
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", transition.BalloonMessage, transition.BalloonSeverity);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to install and trust localhost HTTPS certificate from tray menu.");
+            _trayHost.ShowBalloonTip(
+                "WinGet Local Redirector",
+                $"Failed to install HTTPS certificate: {ex.Message}",
+                TrayBalloonSeverity.Error);
+        }
+        finally
+        {
+            Volatile.Write(ref _certOpInProgress, 0);
+        }
+    }
+
+    private async Task<string> StartOrRestartServerAsync(CancellationToken cancellationToken)
+    {
+        if (_startServerAsync is null)
+        {
+            throw new InvalidOperationException("Server startup factory is not configured.");
+        }
+
+        WebApplication oldApp;
+        bool wasRunning;
+        lock (_stateLock)
+        {
+            oldApp = _app;
+            wasRunning = _serverRunning;
+        }
+
+        if (wasRunning)
+        {
+            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await oldApp.StopAsync(stopCts.Token).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _serverRunning = false;
+            }
+        }
+
+        WebApplication newApp = await _startServerAsync(cancellationToken).ConfigureAwait(false);
+
+        lock (_stateLock)
+        {
+            _app = newApp;
+            _serverRunning = true;
+            _certificateStatus = HttpsCertificateStatus.Trusted;
+            _logger = newApp.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
+        }
+
+        try
+        {
+            await oldApp.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Error disposing previous host instance after certificate reload.");
+        }
+
+        return ResolveDisplayServerUrl(newApp);
+    }
+
     private async Task AddWinGetSourceAsync()
     {
         if (Interlocked.Exchange(ref _sourceOpInProgress, 1) != 0)
@@ -145,8 +425,9 @@ internal sealed class TrayApplicationContext : IDisposable
 
         try
         {
-            RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-            string serverUrl = ResolveDisplayServerUrl();
+            WebApplication app = CurrentApp;
+            RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+            string serverUrl = ResolveDisplayServerUrl(app);
             var request = new WinGetSourceRegistrationRequest(
                 Name: opts.SourceIdentifier,
                 Url: serverUrl,
@@ -182,7 +463,8 @@ internal sealed class TrayApplicationContext : IDisposable
 
         try
         {
-            RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+            WebApplication app = CurrentApp;
+            RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
             WinGetSourceOperationResult result = await Task
                 .Run(() => _sourceManager.RemoveSourceAsync(opts.SourceIdentifier, allowElevationPrompt: true))
                 .ConfigureAwait(false);
@@ -205,8 +487,9 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private void CopyWinGetSourceAddCommand()
     {
-        RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-        string serverUrl = ResolveDisplayServerUrl();
+        WebApplication app = CurrentApp;
+        RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+        string serverUrl = ResolveDisplayServerUrl(app);
         string cmd = WinGetSourceManager.FormatCopyableAddCommand(opts.SourceIdentifier, serverUrl, opts.CallerHeaderSecret);
 
         if (Win32Clipboard.TrySetText(cmd))
@@ -218,26 +501,29 @@ internal sealed class TrayApplicationContext : IDisposable
         }
     }
 
-    private string ResolveDisplayServerUrl()
+    private string ResolveDisplayServerUrl() => ResolveDisplayServerUrl(CurrentApp);
+
+    private static string ResolveDisplayServerUrl(WebApplication app)
     {
-        IServerAddressesFeature? addresses = _app.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>();
+        IServerAddressesFeature? addresses = app.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>();
         string? bound = addresses?.Addresses.FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(bound) && Uri.TryCreate(bound, UriKind.Absolute, out Uri? uri))
         {
             return $"https://localhost:{uri.Port}";
         }
 
-        RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+        RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         return $"https://localhost:{opts.Port}";
     }
 
     private async Task SignInAsync()
     {
         bool anyChanged = false;
+        WebApplication app = CurrentApp;
         try
         {
-            RedirectorOptions opts = _app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
-            IAdoTokenProvider tokenProvider = _app.Services.GetRequiredService<IAdoTokenProvider>();
+            RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+            IAdoTokenProvider tokenProvider = app.Services.GetRequiredService<IAdoTokenProvider>();
             foreach (string tenant in opts.Packages
                 .Select(p => p.TenantId ?? opts.DefaultTenantId)
                 .Concat(opts.PipelineSources.Select(s => s.TenantId ?? opts.DefaultTenantId))
@@ -262,7 +548,7 @@ internal sealed class TrayApplicationContext : IDisposable
         {
             if (anyChanged)
             {
-                _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
+                app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
             }
         }
     }
@@ -308,13 +594,13 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private void RefreshBuildList()
     {
-        _app.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
+        CurrentApp.Services.GetRequiredService<IMetadataCache>().InvalidateDiscoveryCache();
         _trayHost.ShowBalloonTip("WinGet Local Redirector", "Build and artifact discovery cache refreshed.", TrayBalloonSeverity.Info);
     }
 
     private void ClearMetadataCache()
     {
-        _app.Services.GetRequiredService<IMetadataCache>().Clear();
+        CurrentApp.Services.GetRequiredService<IMetadataCache>().Clear();
         _trayHost.ShowBalloonTip("WinGet Local Redirector", "Metadata and SHA-256 cache cleared.", TrayBalloonSeverity.Info);
     }
 

@@ -155,6 +155,9 @@ public sealed class DscFeedPackageResource
     public FeedProtocol? Protocol { get; set; }
     public string? Channel { get; set; }
     public int? VersionsCount { get; set; }
+    public string? VersionPattern { get; set; }
+    public string? ExcludeVersionPattern { get; set; }
+    public string? VersionFilterRegex { get; set; }
     public bool? IncludePrerelease { get; set; }
     public bool? IncludeUnlisted { get; set; }
     public VersionSourceMode? VersionSource { get; set; }
@@ -180,10 +183,15 @@ public sealed class DscFeedSourceResource
     public string Feed { get; set; } = string.Empty;
     public FeedProtocol? Protocol { get; set; }
     public string? PackageNameQuery { get; set; }
+    public string? PackageNamePattern { get; set; }
     public string? PackageIdentifierPrefix { get; set; }
     public List<string>? AllowedPackageIdentifiers { get; set; }
+    public List<string>? ExcludedPackageIdentifiers { get; set; }
     public string? Channel { get; set; }
     public int? VersionsCount { get; set; }
+    public string? VersionPattern { get; set; }
+    public string? ExcludeVersionPattern { get; set; }
+    public string? VersionFilterRegex { get; set; }
     public int? MaxPackages { get; set; }
     public bool? IncludePrerelease { get; set; }
     public bool? IncludeUnlisted { get; set; }
@@ -217,6 +225,10 @@ public sealed class DscGitHubPackageResource
     public string? TokenEnvironmentVariable { get; set; }
     public bool? UseGhCliAuth { get; set; }
     public string? TagPattern { get; set; }
+    public string? ExcludeTagPattern { get; set; }
+    public string? TagRegex { get; set; }
+    public string? ReleaseNamePattern { get; set; }
+    public string? TargetBranch { get; set; }
     public bool? IncludePrerelease { get; set; }
     public bool? IncludeDraft { get; set; }
     public string? Channel { get; set; }
@@ -246,7 +258,12 @@ public sealed class DscGitHubSourceResource
     public string? PackageIdentifier { get; set; }
     public string? PackageIdentifierPrefix { get; set; }
     public List<string>? AllowedPackageIdentifiers { get; set; }
+    public List<string>? ExcludedPackageIdentifiers { get; set; }
     public string? TagPattern { get; set; }
+    public string? ExcludeTagPattern { get; set; }
+    public string? TagRegex { get; set; }
+    public string? ReleaseNamePattern { get; set; }
+    public string? TargetBranch { get; set; }
     public string? ManifestAssetPattern { get; set; }
     public string? Channel { get; set; }
     public int? ReleasesCount { get; set; }

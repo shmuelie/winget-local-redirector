@@ -16,7 +16,17 @@ public sealed class GitHubSourceConfig
 
     public List<string>? AllowedPackageIdentifiers { get; set; }
 
+    public List<string>? ExcludedPackageIdentifiers { get; set; }
+
     public string? TagPattern { get; set; }
+
+    public string? ExcludeTagPattern { get; set; }
+
+    public string? TagRegex { get; set; }
+
+    public string? ReleaseNamePattern { get; set; }
+
+    public string? TargetBranch { get; set; }
 
     public string? ManifestAssetPattern { get; set; }
 

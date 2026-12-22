@@ -4,11 +4,13 @@ This guide walks through trusting the localhost HTTPS certificate, installing Wi
 
 ## 1. Trust the Localhost HTTPS Certificate
 
-WinGet requires HTTPS (`https://`) for REST sources. Trust the ASP.NET Core localhost development certificate once per machine:
+WinGet requires HTTPS (`https://`) for REST sources. You can install and trust the localhost HTTPS certificate in either of two ways:
 
-```powershell
-dotnet dev-certs https --trust
-```
+- **From the System Tray (no .NET SDK required)**: Launch WinGet Local Redirector. If no trusted localhost HTTPS certificate is installed yet, the app starts in the system tray with the HTTPS server paused—right-click the tray icon and choose **Install & Trust HTTPS Certificate**. Once you confirm the Windows trust dialog, the HTTPS listener starts automatically.
+- **From a Terminal (with the .NET SDK)**:
+  ```powershell
+  dotnet dev-certs https --trust
+  ```
 
 ## 2. Install WinGet Local Redirector
 

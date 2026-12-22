@@ -31,6 +31,9 @@ internal sealed class GitHubReleaseDto
     [JsonPropertyName("html_url")]
     public string? HtmlUrl { get; set; }
 
+    [JsonPropertyName("target_commitish")]
+    public string? TargetCommitish { get; set; }
+
     [JsonPropertyName("assets")]
     public List<GitHubReleaseAssetDto>? Assets { get; set; }
 }

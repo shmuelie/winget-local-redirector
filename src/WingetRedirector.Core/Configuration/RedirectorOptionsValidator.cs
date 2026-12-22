@@ -218,6 +218,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
                     failures.Add($"{prefix}:VersionRegex ('{pkg.VersionRegex}') is not a valid regular expression.");
                 }
             }
+
+            if (!string.IsNullOrWhiteSpace(pkg.VersionFilterRegex) && !IsValidRegex(pkg.VersionFilterRegex))
+            {
+                failures.Add($"{prefix}:VersionFilterRegex ('{pkg.VersionFilterRegex}') is not a valid regular expression.");
+            }
         }
 
         for (int i = 0; i < options.FeedSources.Count; i++)
@@ -243,6 +248,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             if (src.VersionsCount is <= 0)
             {
                 failures.Add($"{prefix}:VersionsCount must be greater than 0 when specified.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.VersionFilterRegex) && !IsValidRegex(src.VersionFilterRegex))
+            {
+                failures.Add($"{prefix}:VersionFilterRegex ('{src.VersionFilterRegex}') is not a valid regular expression.");
             }
         }
 
@@ -283,6 +293,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
                 }
             }
 
+            if (!string.IsNullOrWhiteSpace(pkg.TagRegex) && !IsValidRegex(pkg.TagRegex))
+            {
+                failures.Add($"{prefix}:TagRegex ('{pkg.TagRegex}') is not a valid regular expression.");
+            }
+
             if (pkg.Installers.Count == 0
                 && string.IsNullOrWhiteSpace(pkg.YamlManifestPath)
                 && string.IsNullOrWhiteSpace(pkg.ManifestAssetPattern))
@@ -319,6 +334,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             if (src.ReleasesCount is <= 0)
             {
                 failures.Add($"{prefix}:ReleasesCount must be greater than 0 when specified.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.TagRegex) && !IsValidRegex(src.TagRegex))
+            {
+                failures.Add($"{prefix}:TagRegex ('{src.TagRegex}') is not a valid regular expression.");
             }
         }
 

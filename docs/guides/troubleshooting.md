@@ -10,13 +10,12 @@
 
 ## Common Issues
 
-### WinGet fails with TLS / certificate error
+### WinGet fails with TLS / certificate error (or tray shows "HTTPS certificate required")
 
-WinGet rejects untrusted localhost HTTPS certificates. Run:
+WinGet rejects untrusted localhost HTTPS certificates. Either:
 
-```powershell
-dotnet dev-certs https --trust
-```
+- Right-click the system-tray icon and select **Install & Trust HTTPS Certificate** (works with or without the .NET SDK installed, and starts the HTTPS server automatically), or
+- Run `dotnet dev-certs https --trust` in a terminal.
 
 Verify the server is reachable over HTTPS:
 

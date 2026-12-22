@@ -11,7 +11,8 @@ namespace WingetRedirector.Core;
 public enum TrayBalloonSeverity
 {
     Info = 0,
-    Error = 1,
+    Warning = 1,
+    Error = 2,
 }
 
 public sealed record TrayMenuItem(
@@ -197,6 +198,7 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
     private const uint NifTip = 0x00000004;
     private const uint NifInfo = 0x00000010;
     private const uint NiifInfo = 0x00000001;
+    private const uint NiifWarning = 0x00000002;
     private const uint NiifError = 0x00000003;
 
     private static readonly Lock ActiveInstanceLock = new();
@@ -290,6 +292,22 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
         }
     }
 
+    public void UpdateTooltip(string tooltip)
+    {
+        lock (_trayLock)
+        {
+            if (!_iconAdded || _hwnd.IsNull)
+            {
+                return;
+            }
+
+            NotifyIconDataW nid = CreateBaseIconData((nint)_hwnd.Value);
+            nid.uFlags = NifTip;
+            CopyTruncated(tooltip, nid.szTip, 128);
+            _ = Shell_NotifyIconW(NimModify, ref nid);
+        }
+    }
+
     public void ShowBalloonTip(string title, string message, TrayBalloonSeverity severity)
     {
         lock (_trayLock)
@@ -301,7 +319,12 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
 
             NotifyIconDataW nid = CreateBaseIconData((nint)_hwnd.Value);
             nid.uFlags = NifInfo;
-            nid.dwInfoFlags = severity == TrayBalloonSeverity.Error ? NiifError : NiifInfo;
+            nid.dwInfoFlags = severity switch
+            {
+                TrayBalloonSeverity.Error => NiifError,
+                TrayBalloonSeverity.Warning => NiifWarning,
+                _ => NiifInfo,
+            };
             CopyTruncated(title, nid.szInfoTitle, 64);
             CopyTruncated(message, nid.szInfo, 256);
             _ = Shell_NotifyIconW(NimModify, ref nid);

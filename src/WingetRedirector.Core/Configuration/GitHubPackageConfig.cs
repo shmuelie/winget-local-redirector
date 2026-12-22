@@ -36,6 +36,14 @@ public sealed class GitHubPackageConfig
 
     public string? TagPattern { get; set; }
 
+    public string? ExcludeTagPattern { get; set; }
+
+    public string? TagRegex { get; set; }
+
+    public string? ReleaseNamePattern { get; set; }
+
+    public string? TargetBranch { get; set; }
+
     public bool IncludePrerelease { get; set; }
 
     public bool IncludeDraft { get; set; }
