@@ -2,6 +2,7 @@ using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
@@ -45,7 +46,16 @@ internal sealed class GitHubCatalogService(
             GitHubRepoContext repo = ResolveRepo(pkg);
             int top = Math.Max(1, pkg.ReleasesCount ?? opts.BuildsPerPackage);
             IReadOnlyList<GitHubReleaseInfo> releases = await GetFilteredReleasesCachedAsync(
-                repo, pkg.TagPattern, top, pkg.IncludePrerelease, pkg.IncludeDraft, cancellationToken)
+                repo,
+                pkg.TagPattern,
+                pkg.ExcludeTagPattern,
+                pkg.TagRegex,
+                pkg.ReleaseNamePattern,
+                pkg.TargetBranch,
+                top,
+                pkg.IncludePrerelease,
+                pkg.IncludeDraft,
+                cancellationToken)
                 .ConfigureAwait(false);
 
             List<GitHubReleaseInfo> relevantReleases = entry.PreloadedReleaseManifests is not null
@@ -173,7 +183,16 @@ internal sealed class GitHubCatalogService(
         GitHubRepoContext repo = ResolveRepo(pkg);
         int top = Math.Max(1, pkg.ReleasesCount ?? opts.BuildsPerPackage);
         IReadOnlyList<GitHubReleaseInfo> releases = await GetFilteredReleasesCachedAsync(
-            repo, pkg.TagPattern, top, pkg.IncludePrerelease, pkg.IncludeDraft, cancellationToken)
+            repo,
+            pkg.TagPattern,
+            pkg.ExcludeTagPattern,
+            pkg.TagRegex,
+            pkg.ReleaseNamePattern,
+            pkg.TargetBranch,
+            top,
+            pkg.IncludePrerelease,
+            pkg.IncludeDraft,
+            cancellationToken)
             .ConfigureAwait(false);
 
         if (releases.Count == 0)
@@ -301,7 +320,16 @@ internal sealed class GitHubCatalogService(
         GitHubRepoContext repo = ResolveRepo(pkg);
         int top = Math.Max(1, pkg.ReleasesCount ?? opts.BuildsPerPackage);
         IReadOnlyList<GitHubReleaseInfo> releases = await GetFilteredReleasesCachedAsync(
-            repo, pkg.TagPattern, top, pkg.IncludePrerelease, pkg.IncludeDraft, cancellationToken)
+            repo,
+            pkg.TagPattern,
+            pkg.ExcludeTagPattern,
+            pkg.TagRegex,
+            pkg.ReleaseNamePattern,
+            pkg.TargetBranch,
+            top,
+            pkg.IncludePrerelease,
+            pkg.IncludeDraft,
+            cancellationToken)
             .ConfigureAwait(false);
 
         GitHubReleaseInfo? release = releases.FirstOrDefault(r =>
@@ -565,7 +593,16 @@ internal sealed class GitHubCatalogService(
             try
             {
                 releases = await GetFilteredReleasesCachedAsync(
-                    repo, src.TagPattern, top, src.IncludePrerelease, src.IncludeDraft, cancellationToken)
+                    repo,
+                    src.TagPattern,
+                    src.ExcludeTagPattern,
+                    src.TagRegex,
+                    src.ReleaseNamePattern,
+                    src.TargetBranch,
+                    top,
+                    src.IncludePrerelease,
+                    src.IncludeDraft,
+                    cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -603,7 +640,7 @@ internal sealed class GitHubCatalogService(
                 foreach (KeyValuePair<string, Dictionary<long, List<ParsedWinGetYamlManifest>>> kvp in discoveredManifests)
                 {
                     string pkgId = kvp.Key;
-                    if (!IsAllowedPackageIdentifier(pkgId, src.AllowedPackageIdentifiers))
+                    if (!IsAllowedPackageIdentifier(pkgId, src.AllowedPackageIdentifiers, src.ExcludedPackageIdentifiers))
                     {
                         continue;
                     }
@@ -621,6 +658,10 @@ internal sealed class GitHubCatalogService(
                         TokenEnvironmentVariable = src.TokenEnvironmentVariable,
                         UseGhCliAuth = src.UseGhCliAuth,
                         TagPattern = src.TagPattern,
+                        ExcludeTagPattern = src.ExcludeTagPattern,
+                        TagRegex = src.TagRegex,
+                        ReleaseNamePattern = src.ReleaseNamePattern,
+                        TargetBranch = src.TargetBranch,
                         IncludePrerelease = src.IncludePrerelease,
                         IncludeDraft = src.IncludeDraft,
                         Channel = src.Channel,
@@ -649,7 +690,7 @@ internal sealed class GitHubCatalogService(
                     ? $"{src.PackageIdentifierPrefix.Trim().TrimEnd('.')}.{SanitizeIdentifierSegment(repo.Repo)}"
                     : $"{SanitizeIdentifierSegment(repo.Owner)}.{SanitizeIdentifierSegment(repo.Repo)}";
 
-            if (!IsAllowedPackageIdentifier(inferredId, src.AllowedPackageIdentifiers) || !claimedIds.Add(inferredId))
+            if (!IsAllowedPackageIdentifier(inferredId, src.AllowedPackageIdentifiers, src.ExcludedPackageIdentifiers) || !claimedIds.Add(inferredId))
             {
                 continue;
             }
@@ -662,6 +703,10 @@ internal sealed class GitHubCatalogService(
                 TokenEnvironmentVariable = src.TokenEnvironmentVariable,
                 UseGhCliAuth = src.UseGhCliAuth,
                 TagPattern = src.TagPattern,
+                ExcludeTagPattern = src.ExcludeTagPattern,
+                TagRegex = src.TagRegex,
+                ReleaseNamePattern = src.ReleaseNamePattern,
+                TargetBranch = src.TargetBranch,
                 IncludePrerelease = src.IncludePrerelease,
                 IncludeDraft = src.IncludeDraft,
                 Channel = src.Channel,
@@ -702,30 +747,48 @@ internal sealed class GitHubCatalogService(
     private async Task<IReadOnlyList<GitHubReleaseInfo>> GetFilteredReleasesCachedAsync(
         GitHubRepoContext repo,
         string? tagPattern,
+        string? excludeTagPattern,
+        string? tagRegex,
+        string? releaseNamePattern,
+        string? targetBranch,
         int top,
         bool includePrerelease,
         bool includeDraft,
         CancellationToken cancellationToken)
     {
-        string cacheKey = $"gh-releases|{repo.NormalizedApiBaseUrl}|{repo.FullName}|{top}|{includePrerelease}|{includeDraft}|{tagPattern ?? "*"}";
+        string cacheKey = string.Join(
+            "|",
+            "gh-releases",
+            repo.NormalizedApiBaseUrl,
+            repo.FullName,
+            top.ToString(CultureInfo.InvariantCulture),
+            includePrerelease.ToString(),
+            includeDraft.ToString(),
+            tagPattern ?? "*",
+            excludeTagPattern ?? "*",
+            tagRegex ?? "*",
+            releaseNamePattern ?? "*",
+            targetBranch ?? "*");
+
+        var filter = new GitHubReleaseFilter(
+            TagPattern: tagPattern,
+            ExcludeTagPattern: excludeTagPattern,
+            TagRegex: tagRegex,
+            ReleaseNamePattern: releaseNamePattern,
+            TargetBranch: targetBranch);
+
         return await metadataCache.GetOrFetchGitHubReleasesAsync(
             cacheKey,
             async ct =>
             {
-                int fetchCount = string.IsNullOrWhiteSpace(tagPattern) ? top : Math.Max(top * 3, 25);
+                int fetchCount = filter.HasCriteria || !includeDraft || !includePrerelease
+                    ? Math.Min(Math.Max(top * 4, 40), 400)
+                    : top;
                 IReadOnlyList<GitHubReleaseInfo> raw = await githubClient
-                    .GetReleasesAsync(repo, fetchCount, includePrerelease, includeDraft, ct)
+                    .GetReleasesAsync(repo, fetchCount, includePrerelease, includeDraft, filter, ct)
                     .ConfigureAwait(false);
 
-                if (string.IsNullOrWhiteSpace(tagPattern))
-                {
-                    return raw;
-                }
-
-                return (IReadOnlyList<GitHubReleaseInfo>)raw
-                    .Where(r => FileSystemName.MatchesSimpleExpression(tagPattern, r.TagName, ignoreCase: true))
-                    .Take(top)
-                    .ToList();
+                return raw.Take(top).ToList();
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -1084,10 +1147,24 @@ internal sealed class GitHubCatalogService(
             ? null
             : WinGetYamlManifestLoader.LoadFromPath(pkg.YamlManifestPath);
 
-    private static bool IsAllowedPackageIdentifier(string packageIdentifier, List<string>? allowlist)
-        => allowlist is null
+    private static bool IsAllowedPackageIdentifier(
+        string packageIdentifier,
+        List<string>? allowlist,
+        List<string>? excludeList)
+    {
+        bool allowed = allowlist is null
             || allowlist.Count == 0
-            || allowlist.Any(a => string.Equals(a, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+            || allowlist.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, packageIdentifier, ignoreCase: true));
+
+        if (!allowed)
+        {
+            return false;
+        }
+
+        return excludeList is null
+            || excludeList.Count == 0
+            || !excludeList.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, packageIdentifier, ignoreCase: true));
+    }
 
     private static bool IsValidSha256(string? value)
         => !string.IsNullOrWhiteSpace(value) && value.Trim().Length == 64 && value.Trim().All(Uri.IsHexDigit);

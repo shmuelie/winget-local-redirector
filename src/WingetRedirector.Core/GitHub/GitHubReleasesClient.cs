@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.IO.Enumeration;
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using WingetRedirector.Core.Ado;
 
@@ -54,91 +57,228 @@ internal sealed class GitHubReleasesClient : IGitHubReleasesClient, IDisposable
         int maxReleases,
         bool includePrerelease,
         bool includeDraft,
+        GitHubReleaseFilter? filter = null,
         CancellationToken cancellationToken = default)
     {
-        int perPage = Math.Clamp(Math.Max(maxReleases * 3, 20), 1, 100);
-        Uri uri = new($"{repo.NormalizedApiBaseUrl}repos/{Uri.EscapeDataString(repo.Owner)}/{Uri.EscapeDataString(repo.Repo)}/releases?per_page={perPage}");
-
-        using HttpResponseMessage response = await SendAuthenticatedAsync(
-            repo,
-            uri,
-            accept: "application/vnd.github+json",
-            completionOption: HttpCompletionOption.ResponseContentRead,
-            cancellationToken).ConfigureAwait(false);
-
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            _logger.LogWarning("GitHub repository '{Repo}' releases endpoint returned 404.", repo.FullName);
-            return [];
-        }
-
-        response.EnsureSuccessStatusCode();
-
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        List<GitHubReleaseDto>? dtos = await JsonSerializer
-            .DeserializeAsync(stream, GitHubJsonContext.Default.ListGitHubReleaseDto, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (dtos is null || dtos.Count == 0)
-        {
-            return [];
-        }
-
         List<GitHubReleaseInfo> results = [];
-        foreach (GitHubReleaseDto dto in dtos)
+        int perPage = Math.Clamp(Math.Max(maxReleases * 3, 20), 1, 100);
+        bool usePagination = !includeDraft || !includePrerelease || filter?.HasCriteria == true;
+        int maxPages = usePagination ? 8 : 1;
+        Uri? nextUri = new($"{repo.NormalizedApiBaseUrl}repos/{Uri.EscapeDataString(repo.Owner)}/{Uri.EscapeDataString(repo.Repo)}/releases?per_page={perPage}&page=1");
+
+        for (int page = 1; page <= maxPages && nextUri is not null; page++)
         {
-            if (string.IsNullOrWhiteSpace(dto.TagName))
+            using HttpResponseMessage response = await SendAuthenticatedAsync(
+                repo,
+                nextUri,
+                accept: "application/vnd.github+json",
+                completionOption: HttpCompletionOption.ResponseContentRead,
+                cancellationToken).ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                continue;
+                _logger.LogWarning("GitHub repository '{Repo}' releases endpoint returned 404.", repo.FullName);
+                return [];
             }
 
-            if (dto.Draft && !includeDraft)
-            {
-                continue;
-            }
+            response.EnsureSuccessStatusCode();
 
-            if (dto.Prerelease && !includePrerelease)
-            {
-                continue;
-            }
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            List<GitHubReleaseDto>? dtos = await JsonSerializer
+                .DeserializeAsync(stream, GitHubJsonContext.Default.ListGitHubReleaseDto, cancellationToken)
+                .ConfigureAwait(false);
 
-            List<GitHubReleaseAssetInfo> assets = [];
-            if (dto.Assets is not null)
-            {
-                foreach (GitHubReleaseAssetDto a in dto.Assets)
-                {
-                    if (string.IsNullOrWhiteSpace(a.Name) || string.IsNullOrWhiteSpace(a.Url))
-                    {
-                        continue;
-                    }
-
-                    assets.Add(new GitHubReleaseAssetInfo(
-                        a.Id,
-                        a.Name,
-                        a.Size,
-                        a.Url,
-                        a.BrowserDownloadUrl,
-                        ParseSha256Digest(a.Digest)));
-                }
-            }
-
-            results.Add(new GitHubReleaseInfo(
-                dto.Id,
-                dto.TagName,
-                dto.Name,
-                dto.Draft,
-                dto.Prerelease,
-                dto.PublishedAt ?? dto.CreatedAt,
-                dto.HtmlUrl,
-                assets));
-
-            if (results.Count >= maxReleases)
+            if (dtos is null || dtos.Count == 0)
             {
                 break;
             }
+
+            foreach (GitHubReleaseDto dto in dtos)
+            {
+                if (string.IsNullOrWhiteSpace(dto.TagName))
+                {
+                    continue;
+                }
+
+                if (dto.Draft && !includeDraft)
+                {
+                    continue;
+                }
+
+                if (dto.Prerelease && !includePrerelease)
+                {
+                    continue;
+                }
+
+                if (!MatchesFilter(dto, filter))
+                {
+                    continue;
+                }
+
+                List<GitHubReleaseAssetInfo> assets = [];
+                if (dto.Assets is not null)
+                {
+                    foreach (GitHubReleaseAssetDto a in dto.Assets)
+                    {
+                        if (string.IsNullOrWhiteSpace(a.Name) || string.IsNullOrWhiteSpace(a.Url))
+                        {
+                            continue;
+                        }
+
+                        assets.Add(new GitHubReleaseAssetInfo(
+                            a.Id,
+                            a.Name,
+                            a.Size,
+                            a.Url,
+                            a.BrowserDownloadUrl,
+                            ParseSha256Digest(a.Digest)));
+                    }
+                }
+
+                results.Add(new GitHubReleaseInfo(
+                    dto.Id,
+                    dto.TagName,
+                    dto.Name,
+                    dto.Draft,
+                    dto.Prerelease,
+                    dto.PublishedAt ?? dto.CreatedAt,
+                    dto.HtmlUrl,
+                    assets,
+                    dto.TargetCommitish));
+
+                if (results.Count >= maxReleases)
+                {
+                    return results;
+                }
+            }
+
+            if (TryGetNextPageUri(nextUri, response.Headers, out Uri? parsedNext))
+            {
+                nextUri = parsedNext;
+                continue;
+            }
+
+            if (dtos.Count >= perPage && TryIncrementPageUri(nextUri, out Uri? incrementedNext))
+            {
+                nextUri = incrementedNext;
+                continue;
+            }
+
+            if (dtos.Count < perPage)
+            {
+                break;
+            }
+
+            break;
         }
 
         return results;
+    }
+
+    private static bool MatchesFilter(GitHubReleaseDto dto, GitHubReleaseFilter? filter)
+    {
+        if (filter is null || !filter.HasCriteria)
+        {
+            return true;
+        }
+
+        string tag = dto.TagName ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(filter.TagPattern)
+            && !FileSystemName.MatchesSimpleExpression(filter.TagPattern, tag, ignoreCase: true))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.ExcludeTagPattern)
+            && FileSystemName.MatchesSimpleExpression(filter.ExcludeTagPattern, tag, ignoreCase: true))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.TagRegex)
+            && !Regex.IsMatch(tag, filter.TagRegex, RegexOptions.None, TimeSpan.FromSeconds(1)))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.ReleaseNamePattern)
+            && !FileSystemName.MatchesSimpleExpression(filter.ReleaseNamePattern, dto.Name ?? string.Empty, ignoreCase: true))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.TargetBranch))
+        {
+            string target = dto.TargetCommitish ?? string.Empty;
+            if (!FileSystemName.MatchesSimpleExpression(filter.TargetBranch, target, ignoreCase: true))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryGetNextPageUri(Uri currentUri, HttpResponseHeaders headers, out Uri? nextUri)
+    {
+        nextUri = null;
+        if (!headers.TryGetValues("Link", out IEnumerable<string>? values))
+        {
+            return false;
+        }
+
+        foreach (string raw in values)
+        {
+            foreach (string segment in raw.Split(','))
+            {
+                string part = segment.Trim();
+                bool isNextLink = part.Contains("rel=\"next\"", StringComparison.OrdinalIgnoreCase)
+                    || part.Contains("rel=next", StringComparison.OrdinalIgnoreCase);
+                if (!isNextLink)
+                {
+                    continue;
+                }
+
+                int start = part.IndexOf('<');
+                int end = part.IndexOf('>');
+                if (start < 0 || end <= start)
+                {
+                    continue;
+                }
+
+                string link = part[(start + 1)..end];
+                if (Uri.TryCreate(link, UriKind.Absolute, out Uri? absolute))
+                {
+                    nextUri = absolute;
+                    return true;
+                }
+
+                if (Uri.TryCreate(currentUri, link, out Uri? relative))
+                {
+                    nextUri = relative;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryIncrementPageUri(Uri currentUri, out Uri? nextUri)
+    {
+        string text = currentUri.ToString();
+        Match pageMatch = Regex.Match(text, @"([?&])page=(\d+)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        if (!pageMatch.Success || !int.TryParse(pageMatch.Groups[2].Value, out int currentPage))
+        {
+            nextUri = null;
+            return false;
+        }
+
+        string nextPageValue = (currentPage + 1).ToString(CultureInfo.InvariantCulture);
+        int valueStart = pageMatch.Groups[2].Index;
+        int valueLength = pageMatch.Groups[2].Length;
+        string updated = text[..valueStart] + nextPageValue + text[(valueStart + valueLength)..];
+        return Uri.TryCreate(updated, UriKind.Absolute, out nextUri);
     }
 
     public async Task<string> DownloadAssetTextAsync(

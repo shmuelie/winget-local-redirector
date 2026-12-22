@@ -40,10 +40,10 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 |---|---|---|
 | `Packages` | Azure Pipelines | Explicit package-to-pipeline mappings (`Project`, `DefinitionId`, `Installers`, optional YAML/JSON manifests). |
 | `PipelineSources` | Azure Pipelines | Multi-package auto-discovery from a pipeline's manifest artifact (`ManifestArtifactName`, `ManifestRootPath`). |
-| `FeedPackages` | Azure Artifacts | Explicit package mappings for `NuGet`, `Npm`, `PyPi`, and `Cargo` feeds (`Feed`, `FeedPackageName`, `Protocol`). |
-| `FeedSources` | Azure Artifacts | Auto-discovery across an Azure Artifacts feed (`Feed`, `Protocol`, `PackageNameQuery`, `MaxPackages`). |
-| `GitHubPackages` | GitHub Releases | Explicit package mappings for a `owner/repo` (`Repository`, `TagPattern`, `Installers`, `ManifestAssetPattern`). |
-| `GitHubSources` | GitHub Releases | Auto-discovery across a GitHub repository's releases (manifest assets or direct installer assets). |
+| `FeedPackages` | Azure Artifacts | Explicit package mappings for `NuGet`, `Npm`, `PyPi`, and `Cargo` feeds (`Feed`, `FeedPackageName`, `Protocol`, `VersionPattern`, `ExcludeVersionPattern`, `VersionFilterRegex`). |
+| `FeedSources` | Azure Artifacts | Auto-discovery across an Azure Artifacts feed (`Feed`, `Protocol`, `PackageNameQuery`, `PackageNamePattern`, `AllowedPackageIdentifiers`, `ExcludedPackageIdentifiers`, `VersionPattern`, `ExcludeVersionPattern`, `VersionFilterRegex`, `MaxPackages`). |
+| `GitHubPackages` | GitHub Releases | Explicit package mappings for a `owner/repo` (`Repository`, `TagPattern`, `ExcludeTagPattern`, `TagRegex`, `ReleaseNamePattern`, `TargetBranch`, `Installers`, `ManifestAssetPattern`). |
+| `GitHubSources` | GitHub Releases | Auto-discovery across a GitHub repository's releases (manifest assets or direct installer assets) with include/exclude package identifier filtering. |
 
 ### Version Resolution (`VersionSource`)
 

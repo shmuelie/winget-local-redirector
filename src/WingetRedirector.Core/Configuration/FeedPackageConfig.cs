@@ -54,6 +54,12 @@ public sealed class FeedPackageConfig
 
     public int? VersionsCount { get; set; }
 
+    public string? VersionPattern { get; set; }
+
+    public string? ExcludeVersionPattern { get; set; }
+
+    public string? VersionFilterRegex { get; set; }
+
     public bool IncludePrerelease { get; set; }
 
     public bool IncludeUnlisted { get; set; }

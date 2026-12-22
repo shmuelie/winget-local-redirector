@@ -682,6 +682,10 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
         "Feed",
         "Protocol",
         "PackageNameQuery",
+        "PackageNamePattern",
+        "VersionPattern",
+        "ExcludeVersionPattern",
+        "VersionFilterRegex",
     };
     protected override string SchemaTitle => "WinGet Local Redirector Feed Source";
     protected override string SchemaDescription => "Manages an individual Azure Artifacts feed auto-discovery source in Redirector.FeedSources.";
@@ -702,7 +706,11 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
             && DscJsonHelpers.EqualsOptionalIgnoreCase(item.Project, input.Project)
             && string.Equals(item.Feed.Trim(), input.Feed.Trim(), StringComparison.OrdinalIgnoreCase)
             && item.Protocol == (input.Protocol ?? FeedProtocol.Auto)
-            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.PackageNameQuery, input.PackageNameQuery);
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.PackageNameQuery, input.PackageNameQuery)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.PackageNamePattern, input.PackageNamePattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.VersionPattern, input.VersionPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.ExcludeVersionPattern, input.ExcludeVersionPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.VersionFilterRegex, input.VersionFilterRegex);
 
     protected override JsonObject BuildAbsentState(DscFeedSourceResource input, string? configPath)
     {
@@ -732,6 +740,26 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
         if (!string.IsNullOrWhiteSpace(input.PackageNameQuery))
         {
             obj["PackageNameQuery"] = input.PackageNameQuery;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.PackageNamePattern))
+        {
+            obj["PackageNamePattern"] = input.PackageNamePattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.VersionPattern))
+        {
+            obj["VersionPattern"] = input.VersionPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.ExcludeVersionPattern))
+        {
+            obj["ExcludeVersionPattern"] = input.ExcludeVersionPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.VersionFilterRegex))
+        {
+            obj["VersionFilterRegex"] = input.VersionFilterRegex;
         }
 
         return obj;
@@ -791,6 +819,10 @@ internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourc
         "Repository",
         "ApiBaseUrl",
         "TagPattern",
+        "ExcludeTagPattern",
+        "TagRegex",
+        "ReleaseNamePattern",
+        "TargetBranch",
     };
     protected override string SchemaTitle => "WinGet Local Redirector GitHub Source";
     protected override string SchemaDescription => "Manages an individual GitHub Releases auto-discovery source in Redirector.GitHubSources.";
@@ -809,7 +841,11 @@ internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourc
     protected override bool MatchesKey(GitHubSourceConfig item, DscGitHubSourceResource input)
         => string.Equals(item.Repository.Trim(), input.Repository.Trim(), StringComparison.OrdinalIgnoreCase)
             && DscJsonHelpers.EqualsOrgIgnoreCase(item.ApiBaseUrl, input.ApiBaseUrl)
-            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.TagPattern, input.TagPattern);
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.TagPattern, input.TagPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.ExcludeTagPattern, input.ExcludeTagPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.TagRegex, input.TagRegex)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.ReleaseNamePattern, input.ReleaseNamePattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.TargetBranch, input.TargetBranch);
 
     protected override JsonObject BuildAbsentState(DscGitHubSourceResource input, string? configPath)
     {
@@ -829,6 +865,26 @@ internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourc
         if (!string.IsNullOrWhiteSpace(input.TagPattern))
         {
             obj["TagPattern"] = input.TagPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.ExcludeTagPattern))
+        {
+            obj["ExcludeTagPattern"] = input.ExcludeTagPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.TagRegex))
+        {
+            obj["TagRegex"] = input.TagRegex;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.ReleaseNamePattern))
+        {
+            obj["ReleaseNamePattern"] = input.ReleaseNamePattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.TargetBranch))
+        {
+            obj["TargetBranch"] = input.TargetBranch;
         }
 
         return obj;
