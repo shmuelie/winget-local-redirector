@@ -351,6 +351,141 @@ public sealed class FeedIntegrationTests
     }
 
     [Fact]
+    public async Task FeedFilters_ApplyVersionAndPackagePatterns_AndVersionCacheKeysRemainIsolated()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(FeedIntegrationTests).Assembly.Location);
+        byte[] v2Zip = CreateZipBytes(("tools/Contoso.exe", exeBytes));
+        byte[] v3Zip = CreateZipBytes(("tools/Contoso.exe", exeBytes));
+        byte[] blockedZip = CreateZipBytes(("tools/Blocked.exe", exeBytes));
+        byte[] otherZip = CreateZipBytes(("tools/Other.exe", exeBytes));
+
+        var fakeFeed = new FakeAdoFeedClient();
+        fakeFeed.AddArchivePackage(
+            project: "ToolsProj",
+            feed: "Tools-feed",
+            name: "Contoso.Tool",
+            protocol: FeedProtocol.NuGet,
+            version: "3.0.0",
+            archiveKind: FeedArchiveKind.Zip,
+            archiveBytes: v3Zip,
+            metadata: new FeedPackageMetadata("Contoso Tool", "Contoso", "MIT", null, null, "v3", null, null));
+        fakeFeed.AddArchivePackage(
+            project: "ToolsProj",
+            feed: "Tools-feed",
+            name: "Contoso.Tool",
+            protocol: FeedProtocol.NuGet,
+            version: "2.1.0",
+            archiveKind: FeedArchiveKind.Zip,
+            archiveBytes: v2Zip,
+            metadata: new FeedPackageMetadata("Contoso Tool", "Contoso", "MIT", null, null, "v2", null, null));
+        fakeFeed.AddArchivePackage(
+            project: "ToolsProj",
+            feed: "Tools-feed",
+            name: "Contoso.Blocked",
+            protocol: FeedProtocol.NuGet,
+            version: "2.0.0",
+            archiveKind: FeedArchiveKind.Zip,
+            archiveBytes: blockedZip,
+            metadata: new FeedPackageMetadata("Contoso Blocked", "Contoso", "MIT", null, null, "blocked", null, null));
+        fakeFeed.AddArchivePackage(
+            project: "ToolsProj",
+            feed: "Tools-feed",
+            name: "Fabrikam.Tool",
+            protocol: FeedProtocol.NuGet,
+            version: "2.0.0",
+            archiveKind: FeedArchiveKind.Zip,
+            archiveBytes: otherZip,
+            metadata: new FeedPackageMetadata("Fabrikam Tool", "Fabrikam", "MIT", null, null, "other", null, null));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-feed-filters-{Guid.NewGuid():N}.json");
+        try
+        {
+            await using WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoFeedClient>();
+                builder.Services.AddSingleton<IAdoFeedClient>(fakeFeed);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.FeedFilters";
+                    opts.DefaultOrganization = "https://dev.azure.com/contoso/";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.Packages = [];
+                    opts.PipelineSources = [];
+                    opts.FeedPackages =
+                    [
+                        new FeedPackageConfig
+                        {
+                            PackageIdentifier = "Contoso.Tool.V2",
+                            Project = "ToolsProj",
+                            Feed = "Tools-feed",
+                            FeedPackageName = "Contoso.Tool",
+                            VersionsCount = 1,
+                            VersionPattern = "2.*",
+                        },
+                        new FeedPackageConfig
+                        {
+                            PackageIdentifier = "Contoso.Tool.V3",
+                            Project = "ToolsProj",
+                            Feed = "Tools-feed",
+                            FeedPackageName = "Contoso.Tool",
+                            VersionsCount = 1,
+                            VersionPattern = "3.*",
+                        },
+                    ];
+                    opts.FeedSources =
+                    [
+                        new FeedSourceConfig
+                        {
+                            Project = "ToolsProj",
+                            Feed = "Tools-feed",
+                            PackageIdentifierPrefix = "Auto",
+                            PackageNamePattern = "Contoso.*",
+                            ExcludedPackageIdentifiers = ["Auto.Contoso.Blocked"],
+                            VersionPattern = "2.*",
+                            MaxPackages = 10,
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            using HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? v2Manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Tool.V2", ct);
+            ManifestSingleResponseDto? v3Manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Tool.V3", ct);
+
+            Assert.NotNull(v2Manifest?.Data);
+            Assert.NotNull(v3Manifest?.Data);
+            Assert.Equal("2.1.0", Assert.Single(v2Manifest!.Data!.Versions).PackageVersion);
+            Assert.Equal("3.0.0", Assert.Single(v3Manifest!.Data!.Versions).PackageVersion);
+
+            HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(
+                client,
+                "/manifestSearch",
+                new ManifestSearchRequestDto { FetchAllManifests = true },
+                ct);
+            Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+            ManifestSearchResultDto? search = await searchResp.Content.ReadFromJsonAsync<ManifestSearchResultDto>(ct);
+            Assert.NotNull(search);
+            Assert.Contains(search!.Data, d => d.PackageIdentifier == "Auto.Contoso.Tool");
+            Assert.DoesNotContain(search.Data, d => d.PackageIdentifier == "Auto.Contoso.Blocked");
+            Assert.DoesNotContain(search.Data, d => d.PackageIdentifier == "Auto.Fabrikam.Tool");
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
     public void RedirectorOptionsValidator_ValidatesFeedPackagesAndFeedSources()
     {
         var validator = new RedirectorOptionsValidator();
@@ -364,6 +499,9 @@ public sealed class FeedIntegrationTests
                     PackageIdentifier = "Contoso.Tool",
                     Feed = "OrgFeed",
                     FeedPackageName = "Contoso.Tool",
+                    VersionPattern = "2.*",
+                    ExcludeVersionPattern = "*-rc.*",
+                    VersionFilterRegex = "^2\\.",
                 },
             ],
             FeedSources =
@@ -371,6 +509,11 @@ public sealed class FeedIntegrationTests
                 new FeedSourceConfig
                 {
                     Feed = "OrgFeed",
+                    PackageNamePattern = "Contoso.*",
+                    ExcludedPackageIdentifiers = ["Contoso.Legacy*"],
+                    VersionPattern = "2.*",
+                    ExcludeVersionPattern = "*-preview.*",
+                    VersionFilterRegex = "^2\\.",
                 },
             ],
         };
@@ -387,6 +530,7 @@ public sealed class FeedIntegrationTests
                     FeedPackageName = "",
                     Organization = "http://insecure.example",
                     VersionsCount = 0,
+                    VersionFilterRegex = "(invalid",
                 },
             ],
             FeedSources =
@@ -395,10 +539,14 @@ public sealed class FeedIntegrationTests
                 {
                     Feed = "",
                     MaxPackages = 0,
+                    VersionFilterRegex = "(invalid",
                 },
             ],
         };
-        Assert.True(validator.Validate(null, invalid).Failed);
+        var result = validator.Validate(null, invalid);
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures!, f => f.Contains("FeedPackages[0]:VersionFilterRegex", StringComparison.Ordinal));
+        Assert.Contains(result.Failures!, f => f.Contains("FeedSources[0]:VersionFilterRegex", StringComparison.Ordinal));
     }
 
     private static byte[] CreateZipBytes(params (string Path, byte[] Content)[] entries)

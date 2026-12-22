@@ -1,8 +1,11 @@
 using System.IO.Compression;
+using System.IO.Enumeration;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,6 +65,7 @@ public sealed class GitHubReleasesTests
                         "id": 102,
                         "tag_name": "v1.5.0",
                         "name": "Release 1.5.0",
+                        "target_commitish": "main",
                         "draft": false,
                         "prerelease": false,
                         "published_at": "2026-12-10T12:00:00Z",
@@ -119,6 +123,7 @@ public sealed class GitHubReleasesTests
         Assert.Equal(2, apiCalls);
         Assert.Single(releases);
         Assert.Equal("v1.5.0", releases[0].TagName);
+        Assert.Equal("main", releases[0].TargetCommitish);
         Assert.Single(releases[0].Assets);
         Assert.Equal("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", releases[0].Assets[0].Sha256Digest);
 
@@ -135,6 +140,69 @@ public sealed class GitHubReleasesTests
         Assert.Equal(payload.Length, length);
         Assert.False(externalSawAuth);
         Assert.False(externalSawApiVersion);
+    }
+
+    [Fact]
+    public async Task GitHubReleasesClient_PaginatesWhenClientSideFiltersDiscardEarlierPages()
+    {
+        int pageCalls = 0;
+        var tokens = new RotatingGitHubTokenProvider();
+
+        using var stub = new StubHttpHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("/repos/octo/paginate/releases", StringComparison.OrdinalIgnoreCase))
+            {
+                pageCalls++;
+                bool isPage2 = Regex.IsMatch(url, @"[?&]page=2(?:&|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+                if (!isPage2)
+                {
+                    string page1Json = "[" + string.Join(",", Enumerable.Range(1, 20).Select(i =>
+                        $$"""{ "id": {{i}}, "tag_name": "nightly-2026-12-{{i.ToString("D2", CultureInfo.InvariantCulture)}}", "name": "Nightly {{i}}", "target_commitish": "develop", "draft": false, "prerelease": false, "assets": [] }""")) + "]";
+                    var page1 = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(page1Json, Encoding.UTF8, "application/json"),
+                    };
+                    return page1;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """
+                        [
+                          { "id": 3, "tag_name": "v1.2.0", "name": "Release 1.2.0", "target_commitish": "main", "draft": false, "prerelease": false, "assets": [] }
+                        ]
+                        """,
+                        Encoding.UTF8,
+                        "application/json"),
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(stub);
+        using var client = new GitHubReleasesClient(tokens, NullLogger<GitHubReleasesClient>.Instance, http);
+        GitHubRepoContext repo = GitHubRepoContext.Parse("octo/paginate", null, null, useGhCliAuth: true);
+
+        IReadOnlyList<GitHubReleaseInfo> releases = await client.GetReleasesAsync(
+            repo,
+            maxReleases: 1,
+            includePrerelease: false,
+            includeDraft: false,
+            filter: new GitHubReleaseFilter(
+                TagPattern: "v*",
+                ExcludeTagPattern: "*-beta*",
+                TagRegex: "^v\\d+\\.\\d+\\.\\d+$",
+                ReleaseNamePattern: "Release *",
+                TargetBranch: "main"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, pageCalls);
+        GitHubReleaseInfo matched = Assert.Single(releases);
+        Assert.Equal("v1.2.0", matched.TagName);
+        Assert.Equal("main", matched.TargetCommitish);
     }
 
     [Fact]
@@ -164,6 +232,20 @@ public sealed class GitHubReleasesTests
                 InstallerUrl: https://external.example.invalid/not-in-release.msix
                 InstallerSha256: {{trustedManifestSha}}
             """;
+        string blockedYamlManifest = """
+            PackageIdentifier: Octo.BlockedApp
+            PackageVersion: 3.1.0
+            PackageLocale: en-US
+            Publisher: Octo Corp
+            PackageName: Octo Blocked App
+            License: MIT
+            ShortDescription: Blocked app
+            Installers:
+              - Architecture: x64
+                InstallerType: msix
+                InstallerUrl: https://github.com/octo/manifest-repo/releases/download/v3.1.0/OctoApp-x64.msix
+                InstallerSha256: 0101010101010101010101010101010101010101010101010101010101010101
+            """;
 
         var fakeClient = new FakeGitHubReleasesClient();
         fakeClient.AddRelease(
@@ -176,6 +258,7 @@ public sealed class GitHubReleasesTests
                 Prerelease: false,
                 PublishedAt: new DateTimeOffset(2026, 12, 11, 0, 0, 0, TimeSpan.Zero),
                 HtmlUrl: "https://github.com/octo/cli-tool/releases/tag/v1.2.3",
+                TargetCommitish: "main",
                 Assets:
                 [
                     new GitHubReleaseAssetInfo(9001, "cli-tool-v1.2.3-win-x64.zip", zipBytes.Length, "https://api.github.com/assets/9001", null, null),
@@ -194,20 +277,23 @@ public sealed class GitHubReleasesTests
             new GitHubReleaseInfo(
                 Id: 301,
                 TagName: "v3.1.0",
-                Name: "v3.1.0",
+                Name: "Release 3.1.0",
                 Draft: false,
                 Prerelease: false,
                 PublishedAt: new DateTimeOffset(2026, 12, 12, 0, 0, 0, TimeSpan.Zero),
                 HtmlUrl: "https://github.com/octo/manifest-repo/releases/tag/v3.1.0",
+                TargetCommitish: "main",
                 Assets:
                 [
                     new GitHubReleaseAssetInfo(9101, "OctoApp-x64.msix", manifestAppBytes.Length, "https://api.github.com/assets/9101", null, null),
                     new GitHubReleaseAssetInfo(9102, "Octo.ManifestApp.yaml", Encoding.UTF8.GetByteCount(yamlManifest), "https://api.github.com/assets/9102", null, null),
+                    new GitHubReleaseAssetInfo(9103, "Octo.BlockedApp.yaml", Encoding.UTF8.GetByteCount(blockedYamlManifest), "https://api.github.com/assets/9103", null, null),
                 ]),
             new Dictionary<long, byte[]>
             {
                 [9101] = manifestAppBytes,
                 [9102] = Encoding.UTF8.GetBytes(yamlManifest),
+                [9103] = Encoding.UTF8.GetBytes(blockedYamlManifest),
             });
 
         string tempCacheDir = Path.Combine(Path.GetTempPath(), "wlr-gh-test-" + Guid.NewGuid().ToString("N"));
@@ -239,6 +325,10 @@ public sealed class GitHubReleasesTests
                                 ShortDescription = "CLI from GitHub Releases",
                                 Repository = "octo/cli-tool",
                                 TagPattern = "v*",
+                                ExcludeTagPattern = "*-nightly*",
+                                TagRegex = "^v\\d+\\.\\d+\\.\\d+$",
+                                ReleaseNamePattern = "v*",
+                                TargetBranch = "main",
                                 Installers =
                                 [
                                     new GitHubInstallerMappingConfig
@@ -264,7 +354,13 @@ public sealed class GitHubReleasesTests
                             new GitHubSourceConfig
                             {
                                 Repository = "octo/manifest-repo",
-                                AllowedPackageIdentifiers = ["Octo.ManifestApp"],
+                                AllowedPackageIdentifiers = ["Octo.*"],
+                                ExcludedPackageIdentifiers = ["Octo.Blocked*"],
+                                TagPattern = "v*",
+                                ExcludeTagPattern = "*-preview*",
+                                TagRegex = "^v\\d+\\.\\d+\\.\\d+$",
+                                ReleaseNamePattern = "Release *",
+                                TargetBranch = "main",
                                 TrustManifestHashes = true,
                             },
                             new GitHubSourceConfig
@@ -272,6 +368,8 @@ public sealed class GitHubReleasesTests
                                 Repository = "octo/cli-tool",
                                 PackageIdentifier = "Octo.CliAuto",
                                 TagPattern = "v*",
+                                ExcludeTagPattern = "*-preview*",
+                                TargetBranch = "main",
                             },
                         ];
                     });
@@ -299,6 +397,7 @@ public sealed class GitHubReleasesTests
             Assert.Contains(searchResult.Data, p => p.PackageIdentifier == "Octo.CliTool" && p.Versions[0].PackageVersion == "1.2.3");
             Assert.Contains(searchResult.Data, p => p.PackageIdentifier == "Octo.ManifestApp" && p.Versions[0].PackageVersion == "3.1.0");
             Assert.Contains(searchResult.Data, p => p.PackageIdentifier == "Octo.CliAuto" && p.Versions[0].PackageVersion == "1.2.3");
+            Assert.DoesNotContain(searchResult.Data, p => p.PackageIdentifier == "Octo.BlockedApp");
 
             // 2. Manifest for explicit GitHubPackage inspects ZIP and signs download URL.
             using var cliManifestReq = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Octo.CliTool");
@@ -376,6 +475,7 @@ public sealed class GitHubReleasesTests
                     Repository = "not-owner-repo",
                     ApiBaseUrl = "http://insecure.example/",
                     ReleasesCount = 0,
+                    TagRegex = "(invalid",
                     Installers = [],
                 },
             ],
@@ -386,6 +486,7 @@ public sealed class GitHubReleasesTests
                     Repository = "a/b/c",
                     ApiBaseUrl = "ftp://bad.example/",
                     ReleasesCount = -1,
+                    TagRegex = "(invalid",
                 },
             ],
         };
@@ -396,8 +497,10 @@ public sealed class GitHubReleasesTests
         Assert.Contains(result.Failures!, f => f.Contains("GitHubPackages[0]:Repository"));
         Assert.Contains(result.Failures!, f => f.Contains("GitHubPackages[0]:ApiBaseUrl"));
         Assert.Contains(result.Failures!, f => f.Contains("GitHubPackages[0]:ReleasesCount"));
+        Assert.Contains(result.Failures!, f => f.Contains("GitHubPackages[0]:TagRegex"));
         Assert.Contains(result.Failures!, f => f.Contains("GitHubSources[0]:Repository"));
         Assert.Contains(result.Failures!, f => f.Contains("GitHubSources[0]:ApiBaseUrl"));
+        Assert.Contains(result.Failures!, f => f.Contains("GitHubSources[0]:TagRegex"));
     }
 
     private static byte[] CreateZipWithSingleFile(string entryName, byte[] content)
@@ -467,6 +570,7 @@ public sealed class GitHubReleasesTests
             int maxReleases,
             bool includePrerelease,
             bool includeDraft,
+            GitHubReleaseFilter? filter = null,
             CancellationToken cancellationToken = default)
         {
             if (!_releases.TryGetValue(repo.FullName, out List<GitHubReleaseInfo>? list))
@@ -475,7 +579,14 @@ public sealed class GitHubReleasesTests
             }
 
             IReadOnlyList<GitHubReleaseInfo> filtered = list
-                .Where(r => (includeDraft || !r.Draft) && (includePrerelease || !r.Prerelease))
+                .Where(r =>
+                    (includeDraft || !r.Draft)
+                    && (includePrerelease || !r.Prerelease)
+                    && (string.IsNullOrWhiteSpace(filter?.TagPattern) || FileSystemName.MatchesSimpleExpression(filter.TagPattern, r.TagName, ignoreCase: true))
+                    && (string.IsNullOrWhiteSpace(filter?.ExcludeTagPattern) || !FileSystemName.MatchesSimpleExpression(filter.ExcludeTagPattern, r.TagName, ignoreCase: true))
+                    && (string.IsNullOrWhiteSpace(filter?.TagRegex) || Regex.IsMatch(r.TagName, filter.TagRegex, RegexOptions.None, TimeSpan.FromSeconds(1)))
+                    && (string.IsNullOrWhiteSpace(filter?.ReleaseNamePattern) || FileSystemName.MatchesSimpleExpression(filter.ReleaseNamePattern, r.Name ?? string.Empty, ignoreCase: true))
+                    && (string.IsNullOrWhiteSpace(filter?.TargetBranch) || FileSystemName.MatchesSimpleExpression(filter.TargetBranch, r.TargetCommitish ?? string.Empty, ignoreCase: true)))
                 .Take(maxReleases)
                 .ToList();
             return Task.FromResult(filtered);

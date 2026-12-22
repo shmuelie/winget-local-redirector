@@ -26,6 +26,10 @@ When downloading release assets, `GitHubReleasesClient` follows redirects from `
         "License": "Proprietary",
         "Repository": "contoso/private-app",
         "TagPattern": "v*",
+        "ExcludeTagPattern": "*-nightly*",
+        "TagRegex": "^v\\d+\\.\\d+\\.\\d+$",
+        "ReleaseNamePattern": "Release *",
+        "TargetBranch": "refs/heads/main",
         "ReleasesCount": 5,
         "IncludePrerelease": false,
         "Installers": [
@@ -61,11 +65,18 @@ Automatically discover packages from a repository's releases:
       {
         "Repository": "contoso/internal-tools",
         "TagPattern": "v*",
+        "ExcludeTagPattern": "*-nightly*",
+        "TagRegex": "^v",
+        "ReleaseNamePattern": "Release*",
+        "TargetBranch": "main",
         "ReleasesCount": 3,
         "IncludePrerelease": false,
         "AllowedPackageIdentifiers": [
           "Contoso.ToolA",
           "Contoso.ToolB"
+        ],
+        "ExcludedPackageIdentifiers": [
+          "Contoso.ToolB.Legacy*"
         ]
       }
     ]
@@ -75,3 +86,11 @@ Automatically discover packages from a repository's releases:
 
 - If a release includes WinGet YAML/JSON manifest assets, packages are grouped and exposed by their manifest `PackageIdentifier`.
 - Otherwise, direct installable assets (`.msixbundle`, `.msix`, `.appxbundle`, `.appx`, `.msi`, `.exe`, `.zip` — excluding symbol/checksum files) are automatically exposed under `PackageIdentifier`, `<PackageIdentifierPrefix>.<Repo>`, or `<Owner>.<Repo>`.
+
+## GitHub Release Filtering Options
+
+- `TagPattern` + `ExcludeTagPattern`: include/exclude glob filters on release tags.
+- `TagRegex`: regex filter on `TagName`.
+- `ReleaseNamePattern`: glob filter on release `Name`.
+- `TargetBranch`: exact/glob filter on `target_commitish` (case-insensitive).
+- `ExcludedPackageIdentifiers` (`GitHubSources`): optional blocklist applied after `AllowedPackageIdentifiers`.

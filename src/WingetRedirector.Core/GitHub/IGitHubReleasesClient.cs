@@ -52,7 +52,8 @@ public sealed record GitHubReleaseInfo(
     bool Prerelease,
     DateTimeOffset? PublishedAt,
     string? HtmlUrl,
-    IReadOnlyList<GitHubReleaseAssetInfo> Assets);
+    IReadOnlyList<GitHubReleaseAssetInfo> Assets,
+    string? TargetCommitish = null);
 
 public sealed record GitHubReleaseAssetInfo(
     long Id,
@@ -62,6 +63,21 @@ public sealed record GitHubReleaseAssetInfo(
     string? BrowserDownloadUrl,
     string? Sha256Digest);
 
+public sealed record GitHubReleaseFilter(
+    string? TagPattern = null,
+    string? ExcludeTagPattern = null,
+    string? TagRegex = null,
+    string? ReleaseNamePattern = null,
+    string? TargetBranch = null)
+{
+    public bool HasCriteria =>
+        !string.IsNullOrWhiteSpace(TagPattern)
+        || !string.IsNullOrWhiteSpace(ExcludeTagPattern)
+        || !string.IsNullOrWhiteSpace(TagRegex)
+        || !string.IsNullOrWhiteSpace(ReleaseNamePattern)
+        || !string.IsNullOrWhiteSpace(TargetBranch);
+}
+
 public interface IGitHubReleasesClient
 {
     Task<IReadOnlyList<GitHubReleaseInfo>> GetReleasesAsync(
@@ -69,6 +85,7 @@ public interface IGitHubReleasesClient
         int maxReleases,
         bool includePrerelease,
         bool includeDraft,
+        GitHubReleaseFilter? filter = null,
         CancellationToken cancellationToken = default);
 
     Task<string> DownloadAssetTextAsync(

@@ -393,18 +393,60 @@ internal sealed class FeedCatalogService(
             try
             {
                 AdoOrgContext org = new(source.Organization ?? opts.DefaultOrganization, source.TenantId ?? opts.DefaultTenantId);
-                string listKey = $"feed-list|{org.OrganizationUrl}|{source.Project ?? ""}|{source.Feed}|{source.Protocol}|{source.PackageNameQuery ?? ""}|{source.MaxPackages}";
+                int requestedTop = source.MaxPackages;
+                bool packageFiltersEnabled =
+                    !string.IsNullOrWhiteSpace(source.PackageNamePattern)
+                    || !string.IsNullOrWhiteSpace(source.VersionPattern)
+                    || !string.IsNullOrWhiteSpace(source.ExcludeVersionPattern)
+                    || !string.IsNullOrWhiteSpace(source.VersionFilterRegex)
+                    || source.AllowedPackageIdentifiers is { Count: > 0 }
+                    || source.ExcludedPackageIdentifiers is { Count: > 0 };
+
+                if (packageFiltersEnabled)
+                {
+                    requestedTop = Math.Min(Math.Max(source.MaxPackages * 4, source.MaxPackages + 20), 500);
+                }
+
+                string listKey = string.Join(
+                    "|",
+                    "feed-list",
+                    org.OrganizationUrl,
+                    source.Project ?? string.Empty,
+                    source.Feed,
+                    source.Protocol.ToString(),
+                    source.PackageNameQuery ?? string.Empty,
+                    source.MaxPackages.ToString(),
+                    requestedTop.ToString(),
+                    source.PackageNamePattern ?? string.Empty,
+                    source.VersionPattern ?? string.Empty,
+                    source.ExcludeVersionPattern ?? string.Empty,
+                    source.VersionFilterRegex ?? string.Empty,
+                    JoinPatterns(source.AllowedPackageIdentifiers),
+                    JoinPatterns(source.ExcludedPackageIdentifiers));
 
                 IReadOnlyList<FeedPackageSummary> packages = await metadataCache.GetOrFetchFeedPackagesAsync(
                     listKey,
-                    ct => feedClient.ListFeedPackagesAsync(org, source.Project, source.Feed, source.Protocol, source.PackageNameQuery, source.MaxPackages, ct),
+                    ct => feedClient.ListFeedPackagesAsync(org, source.Project, source.Feed, source.Protocol, source.PackageNameQuery, requestedTop, ct),
                     cancellationToken).ConfigureAwait(false);
 
+                int discoveredForSource = 0;
                 foreach (FeedPackageSummary summary in packages)
                 {
+                    if (discoveredForSource >= source.MaxPackages)
+                    {
+                        break;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(source.PackageNamePattern)
+                        && !FileSystemName.MatchesSimpleExpression(source.PackageNamePattern, summary.Name, ignoreCase: true))
+                    {
+                        continue;
+                    }
+
                     FeedPackageVersionInfo? latestVer = summary.Versions
                         .Where(v => source.IncludeUnlisted || v.IsListed)
                         .Where(v => source.IncludePrerelease || !AdoFeedClient.IsPrereleaseVersion(summary.Protocol, v.NormalizedVersion))
+                        .Where(v => MatchesVersionFilters(source.VersionPattern, source.ExcludeVersionPattern, source.VersionFilterRegex, v.Version))
                         .OrderByDescending(v => v.PublishDate ?? DateTimeOffset.MinValue)
                         .FirstOrDefault();
 
@@ -415,7 +457,13 @@ internal sealed class FeedCatalogService(
 
                     string candidateId = BuildDiscoveredPackageIdentifier(source.PackageIdentifierPrefix, summary.Name);
                     if (source.AllowedPackageIdentifiers is { Count: > 0 } allowList
-                        && !allowList.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, candidateId)))
+                        && !allowList.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, candidateId, ignoreCase: true)))
+                    {
+                        continue;
+                    }
+
+                    if (source.ExcludedPackageIdentifiers is { Count: > 0 } blockList
+                        && blockList.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, candidateId, ignoreCase: true)))
                     {
                         continue;
                     }
@@ -436,6 +484,9 @@ internal sealed class FeedCatalogService(
                         Protocol = summary.Protocol,
                         Channel = source.Channel,
                         VersionsCount = source.VersionsCount,
+                        VersionPattern = source.VersionPattern,
+                        ExcludeVersionPattern = source.ExcludeVersionPattern,
+                        VersionFilterRegex = source.VersionFilterRegex,
                         IncludePrerelease = source.IncludePrerelease,
                         IncludeUnlisted = source.IncludeUnlisted,
                         TrustManifestHashes = source.TrustManifestHashes,
@@ -458,7 +509,13 @@ internal sealed class FeedCatalogService(
                     {
                         synthetic.PackageIdentifier = embedded.PackageIdentifier;
                         if (source.AllowedPackageIdentifiers is { Count: > 0 } allowList2
-                            && !allowList2.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, synthetic.PackageIdentifier)))
+                            && !allowList2.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, synthetic.PackageIdentifier, ignoreCase: true)))
+                        {
+                            continue;
+                        }
+
+                        if (source.ExcludedPackageIdentifiers is { Count: > 0 } blockList2
+                            && blockList2.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, synthetic.PackageIdentifier, ignoreCase: true)))
                         {
                             continue;
                         }
@@ -470,6 +527,7 @@ internal sealed class FeedCatalogService(
 
                     claimedIds.Add(synthetic.PackageIdentifier);
                     entries.Add(new FeedCatalogEntry(synthetic));
+                    discoveredForSource++;
                 }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -714,10 +772,32 @@ internal sealed class FeedCatalogService(
         int top,
         CancellationToken cancellationToken)
     {
-        string key = $"feed-vers|{org.OrganizationUrl}|{pkg.Project ?? ""}|{pkg.Feed}|{pkg.FeedPackageName}|{pkg.Protocol}|{pkg.IncludePrerelease}|{pkg.IncludeUnlisted}|{top}";
+        bool hasVersionFilters = !string.IsNullOrWhiteSpace(pkg.VersionPattern)
+            || !string.IsNullOrWhiteSpace(pkg.ExcludeVersionPattern)
+            || !string.IsNullOrWhiteSpace(pkg.VersionFilterRegex);
+        int fetchTop = hasVersionFilters
+            ? Math.Min(Math.Max(top * 4, top + 20), 400)
+            : top;
+
+        string key = $"feed-vers|{org.OrganizationUrl}|{pkg.Project ?? ""}|{pkg.Feed}|{pkg.FeedPackageName}|{pkg.Protocol}|{pkg.IncludePrerelease}|{pkg.IncludeUnlisted}|{top}|{fetchTop}|{pkg.VersionPattern ?? ""}|{pkg.ExcludeVersionPattern ?? ""}|{pkg.VersionFilterRegex ?? ""}";
         return metadataCache.GetOrFetchFeedVersionsAsync(
             key,
-            ct => feedClient.GetPackageVersionsAsync(org, pkg.Project, pkg.Feed, pkg.FeedPackageName, pkg.Protocol, pkg.IncludePrerelease, pkg.IncludeUnlisted, top, ct),
+            async ct =>
+            {
+                IReadOnlyList<FeedPackageVersionInfo> raw = await feedClient
+                    .GetPackageVersionsAsync(org, pkg.Project, pkg.Feed, pkg.FeedPackageName, pkg.Protocol, pkg.IncludePrerelease, pkg.IncludeUnlisted, fetchTop, ct)
+                    .ConfigureAwait(false);
+
+                if (!hasVersionFilters)
+                {
+                    return raw;
+                }
+
+                return raw
+                    .Where(v => MatchesVersionFilters(pkg.VersionPattern, pkg.ExcludeVersionPattern, pkg.VersionFilterRegex, v.Version))
+                    .Take(top)
+                    .ToList();
+            },
             cancellationToken);
     }
 
@@ -935,6 +1015,38 @@ internal sealed class FeedCatalogService(
 
         return versionInfo.NormalizedVersion;
     }
+
+    private static bool MatchesVersionFilters(
+        string? includePattern,
+        string? excludePattern,
+        string? regexPattern,
+        string version)
+    {
+        if (!string.IsNullOrWhiteSpace(includePattern)
+            && !FileSystemName.MatchesSimpleExpression(includePattern, version, ignoreCase: true))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(excludePattern)
+            && FileSystemName.MatchesSimpleExpression(excludePattern, version, ignoreCase: true))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(regexPattern)
+            && !Regex.IsMatch(version, regexPattern, RegexOptions.None, TimeSpan.FromSeconds(1)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string JoinPatterns(List<string>? patterns)
+        => patterns is { Count: > 0 }
+            ? string.Join(",", patterns)
+            : string.Empty;
 
     private static string? DetectCommonRootPrefix(IReadOnlyList<FeedArchiveFileEntry> entries)
     {

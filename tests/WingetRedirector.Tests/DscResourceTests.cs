@@ -223,10 +223,14 @@ public sealed class DscResourceTests : IDisposable
         // FeedPackage add with lowercase enum string + delete operation.
         (int fpAdd, string fpAddOut, string fpAddErr) = RunDsc(
             ["feed-package", "set", "--config", _configPath],
-            """{"PackageIdentifier":"Contoso.Cli","Project":"Tools","Feed":"Tools-feed","FeedPackageName":"Contoso.Cli","Protocol":"nuget"}""");
+            """{"PackageIdentifier":"Contoso.Cli","Project":"Tools","Feed":"Tools-feed","FeedPackageName":"Contoso.Cli","Protocol":"nuget","VersionPattern":"2.*","ExcludeVersionPattern":"*-rc*","VersionFilterRegex":"^2\\.\\d+\\.\\d+$"}""");
         Assert.Equal(DscExitCodes.Success, fpAdd);
         Assert.Equal(string.Empty, fpAddErr);
-        Assert.Equal("NuGet", JsonNode.Parse(SplitLines(fpAddOut)[0])!["Protocol"]!.GetValue<string>());
+        JsonObject fpState = JsonNode.Parse(SplitLines(fpAddOut)[0])!.AsObject();
+        Assert.Equal("NuGet", fpState["Protocol"]!.GetValue<string>());
+        Assert.Equal("2.*", fpState["VersionPattern"]!.GetValue<string>());
+        Assert.Equal("*-rc*", fpState["ExcludeVersionPattern"]!.GetValue<string>());
+        Assert.Equal(@"^2\.\d+\.\d+$", fpState["VersionFilterRegex"]!.GetValue<string>());
 
         (int fpDel, string fpDelOut, _) = RunDsc(
             ["feed-package", "delete", "--config", _configPath],
@@ -241,7 +245,7 @@ public sealed class DscResourceTests : IDisposable
         // FeedSource differentiates distinct protocols on the same feed.
         (int fs1, _, _) = RunDsc(
             ["feed-source", "set", "--config", _configPath],
-            """{"Feed":"Shared-feed","Protocol":"NuGet","MaxPackages":10}""");
+            """{"Feed":"Shared-feed","Protocol":"NuGet","MaxPackages":10,"PackageNamePattern":"Contoso.*","ExcludedPackageIdentifiers":["Contoso.Legacy*"],"VersionPattern":"1.*","ExcludeVersionPattern":"*-preview*","VersionFilterRegex":"^1\\.\\d+\\.\\d+$"}""");
         (int fs2, _, _) = RunDsc(
             ["feed-source", "set", "--config", _configPath],
             """{"Feed":"Shared-feed","Protocol":"Npm","MaxPackages":20}""");
@@ -250,7 +254,45 @@ public sealed class DscResourceTests : IDisposable
 
         (int fsExp, string fsExpOut, _) = RunDsc(["feed-source", "export", "--config", _configPath], null);
         Assert.Equal(DscExitCodes.Success, fsExp);
-        Assert.Equal(2, SplitLines(fsExpOut).Length);
+        string[] fsLines = SplitLines(fsExpOut);
+        Assert.Equal(2, fsLines.Length);
+        JsonObject nugetSource = fsLines
+            .Select(line => JsonNode.Parse(line))
+            .Select(n => n!.AsObject())
+            .Single(o => string.Equals(o["Protocol"]?.GetValue<string>(), "NuGet", StringComparison.Ordinal));
+        Assert.Equal("Contoso.*", nugetSource["PackageNamePattern"]!.GetValue<string>());
+        Assert.Equal("Contoso.Legacy*", nugetSource["ExcludedPackageIdentifiers"]![0]!.GetValue<string>());
+        Assert.Equal("1.*", nugetSource["VersionPattern"]!.GetValue<string>());
+        Assert.Equal("*-preview*", nugetSource["ExcludeVersionPattern"]!.GetValue<string>());
+        Assert.Equal(@"^1\.\d+\.\d+$", nugetSource["VersionFilterRegex"]!.GetValue<string>());
+
+        // GitHubPackage + GitHubSource include advanced tag/branch filters and source exclusions.
+        (int ghPkgSet, string ghPkgOut, string ghPkgErr) = RunDsc(
+            ["github-package", "set", "--config", _configPath],
+            """{"PackageIdentifier":"Contoso.GitHubApp","Repository":"contoso/app","TagPattern":"v*","ExcludeTagPattern":"*-nightly*","TagRegex":"^v\\d+\\.\\d+\\.\\d+$","ReleaseNamePattern":"Release *","TargetBranch":"main","Installers":[{"AssetPattern":"*.msix","InstallerType":"msix"}]}""");
+        Assert.Equal(DscExitCodes.Success, ghPkgSet);
+        Assert.Equal(string.Empty, ghPkgErr);
+        JsonObject ghPkgState = JsonNode.Parse(SplitLines(ghPkgOut)[0])!.AsObject();
+        Assert.Equal("*-nightly*", ghPkgState["ExcludeTagPattern"]!.GetValue<string>());
+        Assert.Equal(@"^v\d+\.\d+\.\d+$", ghPkgState["TagRegex"]!.GetValue<string>());
+        Assert.Equal("Release *", ghPkgState["ReleaseNamePattern"]!.GetValue<string>());
+        Assert.Equal("main", ghPkgState["TargetBranch"]!.GetValue<string>());
+
+        (int ghSrcSet, string ghSrcOut, string ghSrcErr) = RunDsc(
+            ["github-source", "set", "--config", _configPath],
+            """{"Repository":"contoso/manifests","AllowedPackageIdentifiers":["Contoso.*"],"ExcludedPackageIdentifiers":["Contoso.Legacy*"],"TagPattern":"v*","ExcludeTagPattern":"*-preview*","TagRegex":"^v\\d+\\.\\d+\\.\\d+$","ReleaseNamePattern":"Release *","TargetBranch":"main"}""");
+        Assert.Equal(DscExitCodes.Success, ghSrcSet);
+        Assert.Equal(string.Empty, ghSrcErr);
+        JsonObject ghSrcState = JsonNode.Parse(SplitLines(ghSrcOut)[0])!.AsObject();
+        Assert.Equal("Contoso.Legacy*", ghSrcState["ExcludedPackageIdentifiers"]![0]!.GetValue<string>());
+        Assert.Equal("*-preview*", ghSrcState["ExcludeTagPattern"]!.GetValue<string>());
+        Assert.Equal(@"^v\d+\.\d+\.\d+$", ghSrcState["TagRegex"]!.GetValue<string>());
+        Assert.Equal("Release *", ghSrcState["ReleaseNamePattern"]!.GetValue<string>());
+        Assert.Equal("main", ghSrcState["TargetBranch"]!.GetValue<string>());
+
+        (int ghSrcExp, string ghSrcExpOut, _) = RunDsc(["github-source", "export", "--config", _configPath], null);
+        Assert.Equal(DscExitCodes.Success, ghSrcExp);
+        Assert.Single(SplitLines(ghSrcExpOut));
     }
 
     [Fact]
