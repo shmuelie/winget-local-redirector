@@ -781,11 +781,8 @@ internal sealed class GitHubCatalogService(
             cacheKey,
             async ct =>
             {
-                int fetchCount = filter.HasCriteria || !includeDraft || !includePrerelease
-                    ? Math.Min(Math.Max(top * 4, 40), 400)
-                    : top;
                 IReadOnlyList<GitHubReleaseInfo> raw = await githubClient
-                    .GetReleasesAsync(repo, fetchCount, includePrerelease, includeDraft, filter, ct)
+                    .GetReleasesAsync(repo, top, includePrerelease, includeDraft, filter, ct)
                     .ConfigureAwait(false);
 
                 return raw.Take(top).ToList();

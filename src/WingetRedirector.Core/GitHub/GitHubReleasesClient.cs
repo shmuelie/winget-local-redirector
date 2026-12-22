@@ -247,15 +247,21 @@ internal sealed class GitHubReleasesClient : IGitHubReleasesClient, IDisposable
                 }
 
                 string link = part[(start + 1)..end];
+                Uri? candidate = null;
                 if (Uri.TryCreate(link, UriKind.Absolute, out Uri? absolute))
                 {
-                    nextUri = absolute;
-                    return true;
+                    candidate = absolute;
+                }
+                else if (Uri.TryCreate(currentUri, link, out Uri? relative))
+                {
+                    candidate = relative;
                 }
 
-                if (Uri.TryCreate(currentUri, link, out Uri? relative))
+                if (candidate is not null
+                    && string.Equals(candidate.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(candidate.Host, currentUri.Host, StringComparison.OrdinalIgnoreCase))
                 {
-                    nextUri = relative;
+                    nextUri = candidate;
                     return true;
                 }
             }

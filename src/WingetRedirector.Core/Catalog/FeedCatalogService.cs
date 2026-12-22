@@ -396,6 +396,10 @@ internal sealed class FeedCatalogService(
                 int requestedTop = source.MaxPackages;
                 bool packageFiltersEnabled =
                     !string.IsNullOrWhiteSpace(source.PackageNamePattern)
+                    || !string.IsNullOrWhiteSpace(source.VersionPattern)
+                    || !string.IsNullOrWhiteSpace(source.ExcludeVersionPattern)
+                    || !string.IsNullOrWhiteSpace(source.VersionFilterRegex)
+                    || source.AllowedPackageIdentifiers is { Count: > 0 }
                     || source.ExcludedPackageIdentifiers is { Count: > 0 };
 
                 if (packageFiltersEnabled)
@@ -412,10 +416,12 @@ internal sealed class FeedCatalogService(
                     source.Protocol.ToString(),
                     source.PackageNameQuery ?? string.Empty,
                     source.MaxPackages.ToString(),
+                    requestedTop.ToString(),
                     source.PackageNamePattern ?? string.Empty,
                     source.VersionPattern ?? string.Empty,
                     source.ExcludeVersionPattern ?? string.Empty,
                     source.VersionFilterRegex ?? string.Empty,
+                    JoinPatterns(source.AllowedPackageIdentifiers),
                     JoinPatterns(source.ExcludedPackageIdentifiers));
 
                 IReadOnlyList<FeedPackageSummary> packages = await metadataCache.GetOrFetchFeedPackagesAsync(
