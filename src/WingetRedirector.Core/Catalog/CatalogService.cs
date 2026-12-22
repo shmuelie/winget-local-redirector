@@ -99,13 +99,19 @@ internal sealed class CatalogService(
             AdoOrgContext org = ResolveOrg(opts, pkg);
             int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
             AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
-            string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
+            string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex, pkg.RequiredStages, pkg.AllowStageWarnings);
 
             IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
                 buildsKey,
                 ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
                 cancellationToken).ConfigureAwait(false);
-            IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
+            IReadOnlyList<AdoBuildInfo> filteredBuilds = await FilterBuildsForPackageAsync(
+                org,
+                pkg,
+                builds,
+                wildcardBranchPattern,
+                top,
+                cancellationToken).ConfigureAwait(false);
 
             List<AdoBuildInfo> relevantBuilds = entry.PreloadedBuildManifests is not null
                 ? filteredBuilds.Where(b => entry.PreloadedBuildManifests.ContainsKey(b.Id)).ToList()
@@ -337,13 +343,19 @@ internal sealed class CatalogService(
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
         AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
-        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
+        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex, pkg.RequiredStages, pkg.AllowStageWarnings);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
             ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
+        IReadOnlyList<AdoBuildInfo> filteredBuilds = await FilterBuildsForPackageAsync(
+            org,
+            pkg,
+            builds,
+            wildcardBranchPattern,
+            top,
+            cancellationToken).ConfigureAwait(false);
 
         if (filteredBuilds.Count == 0)
         {
@@ -512,13 +524,19 @@ internal sealed class CatalogService(
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
         AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
-        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
+        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex, pkg.RequiredStages, pkg.AllowStageWarnings);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
             ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
             cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
+        IReadOnlyList<AdoBuildInfo> filteredBuilds = await FilterBuildsForPackageAsync(
+            org,
+            pkg,
+            builds,
+            wildcardBranchPattern,
+            top,
+            cancellationToken).ConfigureAwait(false);
 
         AdoBuildInfo? build = filteredBuilds.FirstOrDefault(b => b.Id == buildId);
         if (build is null)
@@ -667,13 +685,19 @@ internal sealed class CatalogService(
                 AdoOrgContext org = new(source.Organization ?? opts.DefaultOrganization, source.TenantId ?? opts.DefaultTenantId);
                 int top = Math.Max(1, source.BuildsCount ?? opts.BuildsPerPackage);
                 AdoBuildQuery query = CreateBuildQuery(source, top, out string? wildcardBranchPattern);
-                string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, source.BuildNumberRegex);
+                string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, source.BuildNumberRegex, source.RequiredStages, source.AllowStageWarnings);
 
                 IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
                     buildsKey,
                     ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
                     cancellationToken).ConfigureAwait(false);
-                IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, source.BuildNumberPattern, source.BuildNumberRegex);
+                IReadOnlyList<AdoBuildInfo> filteredBuilds = await FilterBuildsForPipelineSourceAsync(
+                    org,
+                    source,
+                    builds,
+                    wildcardBranchPattern,
+                    top,
+                    cancellationToken).ConfigureAwait(false);
 
                 Dictionary<string, Dictionary<int, List<ParsedWinGetYamlManifest>>> discoveredByPkg = new(StringComparer.OrdinalIgnoreCase);
                 bool anyBuildDiscoveryFailed = false;
@@ -761,8 +785,11 @@ internal sealed class CatalogService(
                         Branch = source.Branch,
                         BuildTags = source.BuildTags,
                         BuildReasons = source.BuildReasons,
+                        BuildResults = source.BuildResults,
                         BuildNumberPattern = source.BuildNumberPattern,
                         BuildNumberRegex = source.BuildNumberRegex,
+                        RequiredStages = source.RequiredStages,
+                        AllowStageWarnings = source.AllowStageWarnings,
                         Channel = source.Channel,
                         BuildsCount = source.BuildsCount,
                         VersionSource = source.VersionSource,
@@ -813,6 +840,9 @@ internal sealed class CatalogService(
             source.BuildNumberRegex ?? string.Empty,
             BuildCacheListSegment(source.BuildTags),
             BuildCacheListSegment(source.BuildReasons?.Select(ToAdoBuildReasonName)),
+            BuildCacheListSegment(source.BuildResults?.Select(ToAdoBuildResultName)),
+            BuildCacheListSegment(source.RequiredStages),
+            source.AllowStageWarnings.ToString(),
             buildId.ToString(),
             source.ManifestArtifactName,
             source.ManifestRootPath);
@@ -1901,9 +1931,7 @@ internal sealed class CatalogService(
         out string? wildcardBranchPattern)
     {
         wildcardBranchPattern = NormalizeWildcardBranchPattern(pkg.Branch);
-        bool requiresClientFiltering = wildcardBranchPattern is not null
-            || !string.IsNullOrWhiteSpace(pkg.BuildNumberPattern)
-            || !string.IsNullOrWhiteSpace(pkg.BuildNumberRegex);
+        bool requiresClientFiltering = RequiresClientFiltering(pkg, wildcardBranchPattern);
         int fetchTop = ComputeBuildFetchTop(requestedTop, requiresClientFiltering);
 
         return new AdoBuildQuery(
@@ -1913,6 +1941,7 @@ internal sealed class CatalogService(
             wildcardBranchPattern is null ? pkg.Branch : null,
             pkg.BuildTags,
             pkg.BuildReasons,
+            pkg.BuildResults,
             pkg.BuildNumberPattern);
     }
 
@@ -1922,9 +1951,7 @@ internal sealed class CatalogService(
         out string? wildcardBranchPattern)
     {
         wildcardBranchPattern = NormalizeWildcardBranchPattern(source.Branch);
-        bool requiresClientFiltering = wildcardBranchPattern is not null
-            || !string.IsNullOrWhiteSpace(source.BuildNumberPattern)
-            || !string.IsNullOrWhiteSpace(source.BuildNumberRegex);
+        bool requiresClientFiltering = RequiresClientFiltering(source, wildcardBranchPattern);
         int fetchTop = ComputeBuildFetchTop(requestedTop, requiresClientFiltering);
 
         return new AdoBuildQuery(
@@ -1934,6 +1961,7 @@ internal sealed class CatalogService(
             wildcardBranchPattern is null ? source.Branch : null,
             source.BuildTags,
             source.BuildReasons,
+            source.BuildResults,
             source.BuildNumberPattern);
     }
 
@@ -1941,7 +1969,9 @@ internal sealed class CatalogService(
         AdoOrgContext org,
         AdoBuildQuery query,
         string? wildcardBranchPattern,
-        string? buildNumberRegex)
+        string? buildNumberRegex,
+        IReadOnlyList<string>? requiredStages,
+        bool allowStageWarnings)
         => string.Join('|',
             "builds",
             org.OrganizationUrl,
@@ -1953,7 +1983,10 @@ internal sealed class CatalogService(
             query.BuildNumberPattern ?? string.Empty,
             buildNumberRegex ?? string.Empty,
             BuildCacheListSegment(query.BuildTags),
-            BuildCacheListSegment(query.BuildReasons?.Select(ToAdoBuildReasonName)));
+            BuildCacheListSegment(query.BuildReasons?.Select(ToAdoBuildReasonName)),
+            BuildCacheListSegment(query.BuildResults?.Select(ToAdoBuildResultName)),
+            BuildCacheListSegment(requiredStages),
+            allowStageWarnings.ToString());
 
     private static IReadOnlyList<AdoBuildInfo> ApplyBuildFilters(
         IReadOnlyList<AdoBuildInfo> builds,
@@ -1992,10 +2025,280 @@ internal sealed class CatalogService(
         return filtered.ToList();
     }
 
+    private async Task<IReadOnlyList<AdoBuildInfo>> FilterBuildsForPackageAsync(
+        AdoOrgContext org,
+        PackageMappingConfig pkg,
+        IReadOnlyList<AdoBuildInfo> builds,
+        string? wildcardBranchPattern,
+        int requestedTop,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AdoBuildInfo> filtered = ApplyBuildFilters(
+            builds,
+            wildcardBranchPattern,
+            pkg.BuildNumberPattern,
+            pkg.BuildNumberRegex);
+
+        bool needsArtifactPresence = RequiresPackageArtifactPresenceCheck(pkg);
+        bool needsStageChecks = HasRequiredStages(pkg.RequiredStages);
+        if (needsArtifactPresence || needsStageChecks)
+        {
+            filtered = await ApplyAdditionalBuildEligibilityFiltersAsync(
+                org,
+                pkg.Project,
+                filtered,
+                pkg.RequiredStages,
+                pkg.AllowStageWarnings,
+                async build => !needsArtifactPresence || await BuildHasRequiredArtifactsForPackageAsync(org, pkg, build.Id, cancellationToken).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return filtered.Take(Math.Max(1, requestedTop)).ToList();
+    }
+
+    private async Task<IReadOnlyList<AdoBuildInfo>> FilterBuildsForPipelineSourceAsync(
+        AdoOrgContext org,
+        PipelineSourceConfig source,
+        IReadOnlyList<AdoBuildInfo> builds,
+        string? wildcardBranchPattern,
+        int requestedTop,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AdoBuildInfo> filtered = ApplyBuildFilters(
+            builds,
+            wildcardBranchPattern,
+            source.BuildNumberPattern,
+            source.BuildNumberRegex);
+
+        filtered = await ApplyAdditionalBuildEligibilityFiltersAsync(
+            org,
+            source.Project,
+            filtered,
+            source.RequiredStages,
+            source.AllowStageWarnings,
+            build => BuildHasRequiredArtifactsForPipelineSourceAsync(org, source, build.Id, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+
+        return filtered.Take(Math.Max(1, requestedTop)).ToList();
+    }
+
+    private async Task<IReadOnlyList<AdoBuildInfo>> ApplyAdditionalBuildEligibilityFiltersAsync(
+        AdoOrgContext org,
+        string project,
+        IReadOnlyList<AdoBuildInfo> builds,
+        IReadOnlyList<string>? requiredStages,
+        bool allowStageWarnings,
+        Func<AdoBuildInfo, Task<bool>> artifactPredicateAsync,
+        CancellationToken cancellationToken)
+    {
+        List<string> normalizedRequiredStages = NormalizeRequiredStages(requiredStages);
+        bool requiresStageChecks = normalizedRequiredStages.Count > 0;
+
+        List<AdoBuildInfo> eligible = [];
+        foreach (AdoBuildInfo build in builds)
+        {
+            if (!await artifactPredicateAsync(build).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            if (requiresStageChecks)
+            {
+                bool stageEligible = await BuildSatisfiesRequiredStagesAsync(
+                    org,
+                    project,
+                    build.Id,
+                    normalizedRequiredStages,
+                    allowStageWarnings,
+                    cancellationToken).ConfigureAwait(false);
+                if (!stageEligible)
+                {
+                    continue;
+                }
+            }
+
+            eligible.Add(build);
+        }
+
+        return eligible;
+    }
+
+    private async Task<bool> BuildHasRequiredArtifactsForPackageAsync(
+        AdoOrgContext org,
+        PackageMappingConfig pkg,
+        int buildId,
+        CancellationToken cancellationToken)
+    {
+        if (!RequiresPackageArtifactPresenceCheck(pkg))
+        {
+            return true;
+        }
+
+        IReadOnlyList<AdoArtifactDescriptor> artifacts = await ListAllArtifactsCachedAsync(
+            org,
+            pkg.Project,
+            buildId,
+            cancellationToken).ConfigureAwait(false);
+        HashSet<string> artifactNames = artifacts
+            .Select(a => a.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(pkg.ManifestArtifactName)
+            && !artifactNames.Contains(pkg.ManifestArtifactName))
+        {
+            return false;
+        }
+
+        if (pkg.Installers.Count > 0)
+        {
+            List<string> configuredInstallerArtifacts = pkg.Installers
+                .Select(i => i.ArtifactName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (configuredInstallerArtifacts.Count > 0
+                && !configuredInstallerArtifacts.Any(artifactNames.Contains))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async Task<bool> BuildHasRequiredArtifactsForPipelineSourceAsync(
+        AdoOrgContext org,
+        PipelineSourceConfig source,
+        int buildId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AdoArtifactDescriptor> artifacts = await ListAllArtifactsCachedAsync(
+            org,
+            source.Project,
+            buildId,
+            cancellationToken).ConfigureAwait(false);
+        HashSet<string> artifactNames = artifacts
+            .Select(a => a.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!artifactNames.Contains(source.ManifestArtifactName))
+        {
+            return false;
+        }
+
+        return string.IsNullOrWhiteSpace(source.InstallerArtifactName)
+            || artifactNames.Contains(source.InstallerArtifactName);
+    }
+
+    private async Task<bool> BuildSatisfiesRequiredStagesAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        IReadOnlyList<string> requiredStages,
+        bool allowStageWarnings,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AdoTimelineRecord> timeline = await GetBuildTimelineCachedAsync(
+            org,
+            project,
+            buildId,
+            cancellationToken).ConfigureAwait(false);
+
+        List<AdoTimelineRecord> stages = timeline
+            .Where(record => string.Equals(record.Type, "Stage", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (stages.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (string requiredStage in requiredStages)
+        {
+            List<AdoTimelineRecord> matches = stages
+                .Where(record =>
+                    string.Equals(record.Identifier, requiredStage, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(record.Name, requiredStage, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (matches.Count == 0 || !matches.Any(record => IsSuccessfulStageRecord(record, allowStageWarnings)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async Task<IReadOnlyList<AdoTimelineRecord>> GetBuildTimelineCachedAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken)
+    {
+        string key = $"timeline|{org.OrganizationUrl}|{project}|{buildId}";
+        return await metadataCache.GetOrCreateArtifactMetadataAsync(
+            key,
+            ct => adoClient.GetBuildTimelineAsync(org, project, buildId, ct),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsSuccessfulStageRecord(AdoTimelineRecord record, bool allowStageWarnings)
+    {
+        if (!string.Equals(record.State, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(record.Result, "succeeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return allowStageWarnings
+            && string.Equals(record.Result, "succeededWithIssues", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static int ComputeBuildFetchTop(int requestedTop, bool requiresClientFiltering)
         => requiresClientFiltering
             ? Math.Clamp(Math.Max(requestedTop * 3, requestedTop + 10), requestedTop, 100)
             : requestedTop;
+
+    private static bool RequiresClientFiltering(PackageMappingConfig pkg, string? wildcardBranchPattern)
+        => wildcardBranchPattern is not null
+            || !string.IsNullOrWhiteSpace(pkg.BuildNumberPattern)
+            || !string.IsNullOrWhiteSpace(pkg.BuildNumberRegex)
+            || HasRequiredStages(pkg.RequiredStages)
+            || RequiresPackageArtifactPresenceCheck(pkg);
+
+    private static bool RequiresClientFiltering(PipelineSourceConfig source, string? wildcardBranchPattern)
+        => wildcardBranchPattern is not null
+            || !string.IsNullOrWhiteSpace(source.BuildNumberPattern)
+            || !string.IsNullOrWhiteSpace(source.BuildNumberRegex)
+            || HasRequiredStages(source.RequiredStages)
+            || RequiresPipelineSourceArtifactPresenceCheck(source);
+
+    private static bool RequiresPackageArtifactPresenceCheck(PackageMappingConfig pkg)
+        => !string.IsNullOrWhiteSpace(pkg.ManifestArtifactName)
+            || pkg.Installers.Count > 0;
+
+    private static bool RequiresPipelineSourceArtifactPresenceCheck(PipelineSourceConfig source)
+        => !string.IsNullOrWhiteSpace(source.ManifestArtifactName)
+            || !string.IsNullOrWhiteSpace(source.InstallerArtifactName);
+
+    private static bool HasRequiredStages(IReadOnlyList<string>? requiredStages)
+        => requiredStages is not null && requiredStages.Any(stage => !string.IsNullOrWhiteSpace(stage));
+
+    private static List<string> NormalizeRequiredStages(IReadOnlyList<string>? requiredStages)
+        => requiredStages is null
+            ? []
+            : requiredStages
+                .Where(stage => !string.IsNullOrWhiteSpace(stage))
+                .Select(stage => stage.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
     private static string? NormalizeWildcardBranchPattern(string? branch)
     {
@@ -2046,6 +2349,9 @@ internal sealed class CatalogService(
 
     private static string ToAdoBuildReasonName(AdoBuildReason reason)
         => reason.ToString();
+
+    private static string ToAdoBuildResultName(AdoBuildResult result)
+        => result.ToString();
 
     private static string BuildInspectionCacheKey(AdoOrgContext org, PackageMappingConfig pkg, int buildId, InstallerMappingConfig mapping)
     {

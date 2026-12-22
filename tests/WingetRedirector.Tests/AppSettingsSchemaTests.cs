@@ -59,8 +59,11 @@ public sealed class AppSettingsSchemaTests
         JsonObject packageSchema = redirector["properties"]!["Packages"]!["items"]!.AsObject();
         Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildTags"]!.AsObject(), "array"));
         Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildReasons"]!.AsObject(), "array"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildResults"]!.AsObject(), "array"));
         Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildNumberPattern"]!.AsObject(), "string"));
         Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildNumberRegex"]!.AsObject(), "string"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["RequiredStages"]!.AsObject(), "array"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["AllowStageWarnings"]!.AsObject(), "boolean"));
     }
 
     [Fact]

@@ -60,8 +60,13 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 | `Branch` | `string?` | Exact branch (`refs/heads/main`) uses server-side `branchName` filtering. Wildcards (`release/*`, `refs/heads/release/*`) are filtered client-side with bounded over-fetching. |
 | `BuildTags` | `string[]?` | Forwarded as `tagFilters` (comma-separated). All configured tags must be present on the build. |
 | `BuildReasons` | `AdoBuildReason[]?` | Forwarded as `reasonFilter` (for example `Manual`, `PullRequest`, `Schedule`, `ResourceTrigger`). |
+| `BuildResults` | `AdoBuildResult[]?` | Forwarded as `statusFilter=completed` + `resultFilter` (for example `Succeeded`, `PartiallySucceeded`, `Failed`, `Canceled`). |
 | `BuildNumberPattern` | `string?` | Forwarded as `buildNumber` when querying Azure DevOps and matched client-side with glob semantics. |
 | `BuildNumberRegex` | `string?` | Additional client-side regex match against `BuildNumber` (validated at startup, 1-second timeout). |
+| `RequiredStages` | `string[]?` | Required stage identifiers/names validated from build timeline records (`type=Stage`). |
+| `AllowStageWarnings` | `bool` | When `true`, required stages may complete with `succeededWithIssues`; otherwise they must be `succeeded`. |
+
+Build discovery also skips builds missing required manifest/installer artifacts and uses bounded over-fetching so client-side filtering can still return up to `BuildsCount` usable builds.
 
 ### Precedence
 

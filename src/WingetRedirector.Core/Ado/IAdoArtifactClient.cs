@@ -17,7 +17,16 @@ public sealed record AdoBuildQuery(
     string? BranchName = null,
     IReadOnlyList<string>? BuildTags = null,
     IReadOnlyList<AdoBuildReason>? BuildReasons = null,
+    IReadOnlyList<AdoBuildResult>? BuildResults = null,
     string? BuildNumberPattern = null);
+
+public sealed record AdoTimelineRecord(
+    string? Id,
+    string? Type,
+    string? Identifier,
+    string? Name,
+    string? State,
+    string? Result);
 
 public sealed record AdoArtifactDescriptor(
     string Name,
@@ -43,6 +52,12 @@ public interface IAdoArtifactClient
     Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
         AdoOrgContext org,
         AdoBuildQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<AdoTimelineRecord>> GetBuildTimelineAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
         CancellationToken cancellationToken = default);
 
     Task<AdoArtifactDescriptor?> GetArtifactAsync(

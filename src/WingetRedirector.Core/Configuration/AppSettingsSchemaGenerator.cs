@@ -36,8 +36,11 @@ public static class AppSettingsSchemaGenerator
         ["Branch"] = "Optional Git branch ref filter (e.g., refs/heads/main).",
         ["BuildTags"] = "Optional Azure Pipelines build tags; only builds containing all tags are returned.",
         ["BuildReasons"] = "Optional Azure Pipelines build reasons used as reasonFilter.",
+        ["BuildResults"] = "Optional Azure Pipelines build results used as resultFilter (statusFilter=completed).",
         ["BuildNumberPattern"] = "Optional build number glob matched with FileSystemName.MatchesSimpleExpression.",
         ["BuildNumberRegex"] = "Optional build number regular expression matched client-side.",
+        ["RequiredStages"] = "Optional stage names/identifiers that must be completed successfully in the build timeline.",
+        ["AllowStageWarnings"] = "When true, required stages may complete with succeededWithIssues.",
         ["Channel"] = "Optional WinGet channel filter.",
         ["BuildsCount"] = "Optional per-package override for BuildsPerPackage.",
         ["VersionSource"] = "How package versions are derived (BuildNumber, BuildNumberRegex, or PackageMetadata).",
@@ -226,6 +229,7 @@ public static class AppSettingsSchemaGenerator
                 obj["minimum"] = 1;
                 break;
             case "BuildTags":
+            case "RequiredStages":
                 if (obj["items"] is JsonObject buildTagsItems)
                 {
                     buildTagsItems["minLength"] = 1;
@@ -278,12 +282,14 @@ public static class AppSettingsSchemaGenerator
         {
             SetDefault(props, "VersionSource", "BuildNumber");
             SetDefault(props, "TrustManifestHashes", true);
+            SetDefault(props, "AllowStageWarnings", false);
         }
         else if (type == typeof(PipelineSourceConfig))
         {
             SetDefault(props, "ManifestRootPath", "/");
             SetDefault(props, "VersionSource", "PackageMetadata");
             SetDefault(props, "TrustManifestHashes", true);
+            SetDefault(props, "AllowStageWarnings", false);
         }
         else if (type == typeof(FeedPackageConfig))
         {

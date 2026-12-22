@@ -50,7 +50,16 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
         CancellationToken cancellationToken = default)
     {
         string baseUrl = BuildProjectApiBase(org.OrganizationUrl, query.Project);
-        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={query.DefinitionId}&resultFilter=succeeded&$top={Math.Max(1, query.Top)}&queryOrder=finishTimeDescending&api-version=7.1");
+        List<string> buildResults = query.BuildResults?
+            .Distinct()
+            .Select(ToAdoResultFilterValue)
+            .ToList() ?? [];
+        if (buildResults.Count == 0)
+        {
+            buildResults = ["succeeded"];
+        }
+
+        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={query.DefinitionId}&statusFilter=completed&resultFilter={Uri.EscapeDataString(string.Join(",", buildResults))}&$top={Math.Max(1, query.Top)}&queryOrder=finishTimeDescending&api-version=7.1");
         string? normalizedBranch = NormalizeBranch(query.BranchName);
         if (!string.IsNullOrWhiteSpace(normalizedBranch))
         {
@@ -95,6 +104,32 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
         return parsed?.Value?
             .Select(b => new AdoBuildInfo(b.Id, b.BuildNumber ?? b.Id.ToString(), b.FinishTime, b.SourceBranch))
+            .ToList() ?? [];
+    }
+
+    public async Task<IReadOnlyList<AdoTimelineRecord>> GetBuildTimelineAsync(
+        AdoOrgContext org,
+        string project,
+        int buildId,
+        CancellationToken cancellationToken = default)
+    {
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
+        string url = $"{baseUrl}/_apis/build/builds/{buildId}/timeline?api-version=7.1";
+
+        using HttpResponseMessage response = await SendAuthenticatedGetAsync(
+            org,
+            url,
+            HttpCompletionOption.ResponseContentRead,
+            acceptHeader: "application/json",
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        AdoTimelineResponse? parsed = await response.Content
+            .ReadFromJsonAsync(AdoJsonContext.Default.AdoTimelineResponse, cancellationToken)
+            .ConfigureAwait(false);
+
+        return parsed?.Records?
+            .Select(r => new AdoTimelineRecord(r.Id, r.Type, r.Identifier, r.Name, r.State, r.Result))
             .ToList() ?? [];
     }
 
@@ -504,6 +539,13 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
             AdoBuildReason.ValidateShelveset => "validateShelveset",
             AdoBuildReason.CheckInShelveset => "checkInShelveset",
             _ => char.ToLowerInvariant(reason.ToString()[0]) + reason.ToString()[1..],
+        };
+
+    private static string ToAdoResultFilterValue(AdoBuildResult result)
+        => result switch
+        {
+            AdoBuildResult.PartiallySucceeded => "partiallySucceeded",
+            _ => char.ToLowerInvariant(result.ToString()[0]) + result.ToString()[1..],
         };
 
     private static string NormalizeArtifactPath(string path)

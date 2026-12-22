@@ -74,6 +74,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
                 failures.Add($"{prefix}:BuildTags cannot contain blank or whitespace entries.");
             }
 
+            if (HasBlankEntries(pkg.RequiredStages))
+            {
+                failures.Add($"{prefix}:RequiredStages cannot contain blank or whitespace entries.");
+            }
+
             if (!string.IsNullOrWhiteSpace(pkg.BuildNumberRegex) && !IsValidRegex(pkg.BuildNumberRegex))
             {
                 failures.Add($"{prefix}:BuildNumberRegex ('{pkg.BuildNumberRegex}') is not a valid regular expression.");
@@ -147,6 +152,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             if (HasBlankEntries(src.BuildTags))
             {
                 failures.Add($"{prefix}:BuildTags cannot contain blank or whitespace entries.");
+            }
+
+            if (HasBlankEntries(src.RequiredStages))
+            {
+                failures.Add($"{prefix}:RequiredStages cannot contain blank or whitespace entries.");
             }
 
             if (!string.IsNullOrWhiteSpace(src.BuildNumberRegex) && !IsValidRegex(src.BuildNumberRegex))

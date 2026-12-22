@@ -26,6 +26,15 @@ public enum AdoBuildReason
     All = 10,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<AdoBuildResult>))]
+public enum AdoBuildResult
+{
+    Succeeded = 0,
+    PartiallySucceeded = 1,
+    Failed = 2,
+    Canceled = 3,
+}
+
 public sealed class PackageMappingConfig
 {
     public string PackageIdentifier { get; set; } = string.Empty;
@@ -66,9 +75,15 @@ public sealed class PackageMappingConfig
 
     public List<AdoBuildReason>? BuildReasons { get; set; }
 
+    public List<AdoBuildResult>? BuildResults { get; set; }
+
     public string? BuildNumberPattern { get; set; }
 
     public string? BuildNumberRegex { get; set; }
+
+    public List<string>? RequiredStages { get; set; }
+
+    public bool AllowStageWarnings { get; set; } = false;
 
     public string? Channel { get; set; }
 

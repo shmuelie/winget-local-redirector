@@ -28,8 +28,11 @@ Map a `PackageIdentifier` to an Azure Pipelines `Project` and `DefinitionId`:
         "Branch": "refs/heads/main",
         "BuildTags": ["release", "signed"],
         "BuildReasons": ["Manual", "PullRequest"],
+        "BuildResults": ["Succeeded", "PartiallySucceeded"],
         "BuildNumberPattern": "release-*",
         "BuildNumberRegex": "^release-\\d+$",
+        "RequiredStages": ["Deploy"],
+        "AllowStageWarnings": false,
         "BuildsCount": 5,
         "VersionSource": "PackageMetadata",
         "Installers": [
@@ -79,9 +82,13 @@ Attach existing WinGet manifests (single-file YAML, multi-file YAML directory, o
 
 - **`BuildTags`**: forwarded to `_apis/build/builds?tagFilters=...` (comma-separated) and requires all listed tags.
 - **`BuildReasons`**: forwarded to `reasonFilter` (for example `Manual`, `PullRequest`, `Schedule`).
+- **`BuildResults`**: forwarded to `statusFilter=completed&resultFilter=...` (for example `Succeeded`, `PartiallySucceeded`, `Failed`, `Canceled`).
 - **`BuildNumberPattern`**: forwarded to `buildNumber` and matched client-side using glob rules.
 - **`BuildNumberRegex`**: matched client-side with a 1-second regex timeout.
+- **`RequiredStages`**: validates build timeline stage records (`type=Stage`) by `identifier`/`name`, requiring `state=completed` and successful results.
+- **`AllowStageWarnings`**: when `true`, required stages may finish as `succeededWithIssues`; otherwise they must be `succeeded`.
 - **Wildcard `Branch`** (`release/*`, `refs/heads/release/*`): disables server-side `branchName` filtering, over-fetches a bounded window, then filters by `SourceBranch` locally.
+- **Artifact presence checks**: builds are skipped unless required manifest/installer artifacts are present; bounded over-fetching still returns up to `BuildsCount` usable builds.
 
 ## Multi-Package Auto-Discovery (`PipelineSources`)
 
@@ -97,8 +104,11 @@ For pipelines that publish WinGet YAML/JSON manifests for multiple packages in o
         "Branch": "refs/heads/release/*",
         "BuildTags": ["release"],
         "BuildReasons": ["BuildCompletion", "ResourceTrigger"],
+        "BuildResults": ["Succeeded"],
         "BuildNumberPattern": "release-*",
         "BuildNumberRegex": "^release-\\d+$",
+        "RequiredStages": ["Deploy"],
+        "AllowStageWarnings": true,
         "ManifestArtifactName": "winget-manifests",
         "ManifestRootPath": "/",
         "InstallerArtifactName": "drop",

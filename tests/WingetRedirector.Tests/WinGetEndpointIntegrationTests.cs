@@ -566,6 +566,7 @@ public sealed class WinGetEndpointIntegrationTests
             ("manifests", "/winget/Contoso.AutoJson/manifest.json", jsonManifest),
             ("drop", "/bin/AutoTool.exe", exeBytes),
             ("drop", "/bin/AutoJson.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(401, new AdoTimelineRecord("401", "Stage", "Deploy", "Deploy", "completed", "succeededWithIssues"));
 
         string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-autodiscover-cache-{Guid.NewGuid():N}.json");
         try
@@ -589,6 +590,9 @@ public sealed class WinGetEndpointIntegrationTests
                             ManifestArtifactName = "manifests",
                             ManifestRootPath = "/winget",
                             InstallerArtifactName = "drop",
+                            BuildResults = [AdoBuildResult.Succeeded],
+                            RequiredStages = ["Deploy"],
+                            AllowStageWarnings = true,
                             TrustManifestHashes = false,
                         },
                     ];
@@ -1140,6 +1144,7 @@ public sealed class WinGetEndpointIntegrationTests
                     DefinitionId = 1,
                     Branch = "release/*",
                     BuildTags = ["release", "   "],
+                    RequiredStages = ["deploy", " "],
                     BuildNumberRegex = "(",
                     Installers = [new InstallerMappingConfig { ArtifactName = "drop", FilePattern = "*.exe" }],
                 },
@@ -1153,6 +1158,7 @@ public sealed class WinGetEndpointIntegrationTests
                     ManifestArtifactName = "manifests",
                     Branch = "refs/heads/release/*",
                     BuildTags = ["prod", ""],
+                    RequiredStages = ["deploy", ""],
                     BuildNumberRegex = "[",
                 },
             ],
@@ -1161,6 +1167,7 @@ public sealed class WinGetEndpointIntegrationTests
         ValidateOptionsResult invalidResult = validator.Validate(null, invalid);
         Assert.True(invalidResult.Failed);
         Assert.Contains(invalidResult.Failures, f => f.Contains("BuildTags", StringComparison.Ordinal));
+        Assert.Contains(invalidResult.Failures, f => f.Contains("RequiredStages", StringComparison.Ordinal));
         Assert.Contains(invalidResult.Failures, f => f.Contains("BuildNumberRegex", StringComparison.Ordinal));
 
         var valid = new RedirectorOptions
@@ -1175,6 +1182,7 @@ public sealed class WinGetEndpointIntegrationTests
                     DefinitionId = 1,
                     Branch = "release/*",
                     BuildTags = ["release", "signed"],
+                    RequiredStages = ["Deploy"],
                     BuildNumberRegex = "^rel-\\d+$",
                     Installers = [new InstallerMappingConfig { ArtifactName = "drop", FilePattern = "*.exe" }],
                 },
@@ -1188,6 +1196,7 @@ public sealed class WinGetEndpointIntegrationTests
                     ManifestArtifactName = "manifests",
                     Branch = "refs/heads/release/*",
                     BuildTags = ["prod"],
+                    RequiredStages = ["Deploy"],
                     BuildNumberRegex = "^rel-\\d+$",
                 },
             ],
@@ -1353,6 +1362,115 @@ public sealed class WinGetEndpointIntegrationTests
     }
 
     [Fact]
+    public async Task BuildFiltering_RequiredStagesAndArtifacts_UseOverfetchAndAllowWarningsSetting()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("stage-and-artifact-filters");
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-stage-filter-{Guid.NewGuid():N}.json");
+        var fakeAdo = new FakeAdoArtifactClient();
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4001, "r1", AdoBuildResult.Succeeded, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")));
+        fakeAdo.SetBuildTimeline(4001, new AdoTimelineRecord("1", "Stage", "Deploy", "Deploy", "completed", "succeeded"));
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4002, "r2", AdoBuildResult.Failed, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")), ("drop", "/app-r2.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(4002, new AdoTimelineRecord("2", "Stage", "Deploy", "Deploy", "completed", "succeeded"));
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4003, "r3", AdoBuildResult.PartiallySucceeded, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")), ("drop", "/app-r3.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(4003, new AdoTimelineRecord("3", "Stage", "Deploy", "Deploy", "completed", "succeededWithIssues"));
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4004, "r4", AdoBuildResult.Succeeded, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")), ("drop", "/app-r4.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(4004, new AdoTimelineRecord("4", "Stage", "Deploy", "Deploy", "completed", "failed"));
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4005, "r5", AdoBuildResult.Succeeded, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")), ("drop", "/app-r5.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(4005, new AdoTimelineRecord("5", "Stage", "Build", "Build", "completed", "succeeded"));
+
+        fakeAdo.AddBuildForDefinitionWithResult(930, 4006, "r6", AdoBuildResult.Succeeded, ("manifests", "/manifest.yaml", Encoding.UTF8.GetBytes("manifest")), ("drop", "/app-r6.exe", exeBytes));
+        fakeAdo.SetBuildTimeline(4006, new AdoTimelineRecord("6", "Stage", "Deploy", "Deploy", "completed", "succeeded"));
+
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.StageFiltering";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.StrictStages",
+                            Project = "SampleProject",
+                            DefinitionId = 930,
+                            BuildsCount = 1,
+                            BuildResults = [AdoBuildResult.Succeeded, AdoBuildResult.PartiallySucceeded],
+                            RequiredStages = ["Deploy"],
+                            AllowStageWarnings = false,
+                            ManifestArtifactName = "manifests",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                },
+                            ],
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.AllowWarnings",
+                            Project = "SampleProject",
+                            DefinitionId = 930,
+                            BuildsCount = 1,
+                            BuildResults = [AdoBuildResult.Succeeded, AdoBuildResult.PartiallySucceeded],
+                            RequiredStages = ["Deploy"],
+                            AllowStageWarnings = true,
+                            ManifestArtifactName = "manifests",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? strict = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.StrictStages", ct);
+            ManifestSingleResponseDto? permissive = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.AllowWarnings", ct);
+
+            Assert.NotNull(strict?.Data);
+            Assert.NotNull(permissive?.Data);
+            Assert.Equal("r6", strict!.Data!.Versions[0].PackageVersion);
+            Assert.Equal("r3", permissive!.Data!.Versions[0].PackageVersion);
+            Assert.NotNull(fakeAdo.LastBuildQuery);
+            Assert.Equal(11, fakeAdo.LastBuildQuery!.Top);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AdoArtifactClient_GetSucceededBuilds_UsesConfiguredQueryFilters()
     {
         Uri? capturedUri = null;
@@ -1377,6 +1495,7 @@ public sealed class WinGetEndpointIntegrationTests
             "release/main",
             ["signed", "release"],
             [AdoBuildReason.Manual, AdoBuildReason.PullRequest, AdoBuildReason.BuildCompletion],
+            [AdoBuildResult.Succeeded, AdoBuildResult.PartiallySucceeded],
             "2026.*");
 
         IReadOnlyList<AdoBuildInfo> builds = await client.GetSucceededBuildsAsync(
@@ -1391,6 +1510,8 @@ public sealed class WinGetEndpointIntegrationTests
         Assert.Contains("branchName=refs%2Fheads%2Frelease%2Fmain", queryString, StringComparison.Ordinal);
         Assert.Contains("tagFilters=signed%2Crelease", queryString, StringComparison.Ordinal);
         Assert.Contains("reasonFilter=manual%2CpullRequest%2CbuildCompletion", queryString, StringComparison.Ordinal);
+        Assert.Contains("statusFilter=completed", queryString, StringComparison.Ordinal);
+        Assert.Contains("resultFilter=succeeded%2CpartiallySucceeded", queryString, StringComparison.Ordinal);
         Assert.Contains("buildNumber=2026.%2A", queryString, StringComparison.Ordinal);
     }
 
@@ -1708,7 +1829,8 @@ public sealed class WinGetEndpointIntegrationTests
 
     private sealed class FakeAdoArtifactClient : IAdoArtifactClient
     {
-        private readonly List<(int DefinitionId, AdoBuildInfo Build, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
+        private readonly List<(int DefinitionId, AdoBuildInfo Build, AdoBuildResult Result, List<(string ArtifactName, string Path, byte[] Content)> Files)> _builds = [];
+        private readonly Dictionary<int, IReadOnlyList<AdoTimelineRecord>> _timelines = [];
         public int OpenStreamCount { get; private set; }
         public int? FailingDefinitionId { get; set; }
         public int? FailingArtifactBuildId { get; set; }
@@ -1716,8 +1838,15 @@ public sealed class WinGetEndpointIntegrationTests
         public AdoBuildQuery? LastBuildQuery { get; private set; }
 
         public void AddBuild(int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
+            => AddBuildWithResult(buildId, buildNumber, AdoBuildResult.Succeeded, files);
+
+        public void AddBuildWithResult(
+            int buildId,
+            string buildNumber,
+            AdoBuildResult result,
+            params (string ArtifactName, string Path, byte[] Content)[] files)
         {
-            _builds.Add((buildId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
+            _builds.Add((buildId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), result, [.. files]));
         }
 
         public void AddBuildForDefinition(
@@ -1725,7 +1854,15 @@ public sealed class WinGetEndpointIntegrationTests
             int buildId,
             string buildNumber,
             params (string ArtifactName, string Path, byte[] Content)[] files)
-            => AddBuildForDefinitionWithBranch(definitionId, buildId, buildNumber, "refs/heads/main", files);
+            => AddBuildForDefinitionWithResult(definitionId, buildId, buildNumber, AdoBuildResult.Succeeded, files);
+
+        public void AddBuildForDefinitionWithResult(
+            int definitionId,
+            int buildId,
+            string buildNumber,
+            AdoBuildResult result,
+            params (string ArtifactName, string Path, byte[] Content)[] files)
+            => AddBuildForDefinitionWithBranchResult(definitionId, buildId, buildNumber, "refs/heads/main", result, files);
 
         public void AddBuildForDefinitionWithBranch(
             int definitionId,
@@ -1733,8 +1870,22 @@ public sealed class WinGetEndpointIntegrationTests
             string buildNumber,
             string sourceBranch = "refs/heads/main",
             params (string ArtifactName, string Path, byte[] Content)[] files)
+            => AddBuildForDefinitionWithBranchResult(definitionId, buildId, buildNumber, sourceBranch, AdoBuildResult.Succeeded, files);
+
+        public void AddBuildForDefinitionWithBranchResult(
+            int definitionId,
+            int buildId,
+            string buildNumber,
+            string sourceBranch,
+            AdoBuildResult result,
+            params (string ArtifactName, string Path, byte[] Content)[] files)
         {
-            _builds.Add((definitionId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, sourceBranch), [.. files]));
+            _builds.Add((definitionId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, sourceBranch), result, [.. files]));
+        }
+
+        public void SetBuildTimeline(int buildId, params AdoTimelineRecord[] records)
+        {
+            _timelines[buildId] = records;
         }
 
         public Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
@@ -1749,8 +1900,15 @@ public sealed class WinGetEndpointIntegrationTests
                 throw new InvalidOperationException($"Simulated pipeline failure for {query.DefinitionId}.");
             }
 
+            List<AdoBuildResult> requestedResults = query.BuildResults?.Distinct().ToList() ?? [];
+            if (requestedResults.Count == 0)
+            {
+                requestedResults.Add(AdoBuildResult.Succeeded);
+            }
+
             List<AdoBuildInfo> matched = _builds
                 .Where(b => b.DefinitionId == query.DefinitionId)
+                .Where(b => requestedResults.Contains(b.Result))
                 .Select(b => b.Build)
                 .Where(b =>
                     string.IsNullOrWhiteSpace(query.BranchName)
@@ -1762,6 +1920,20 @@ public sealed class WinGetEndpointIntegrationTests
                 .ToList();
 
             return Task.FromResult<IReadOnlyList<AdoBuildInfo>>(matched);
+        }
+
+        public Task<IReadOnlyList<AdoTimelineRecord>> GetBuildTimelineAsync(
+            AdoOrgContext org,
+            string project,
+            int buildId,
+            CancellationToken cancellationToken = default)
+        {
+            if (_timelines.TryGetValue(buildId, out IReadOnlyList<AdoTimelineRecord>? timeline))
+            {
+                return Task.FromResult(timeline);
+            }
+
+            return Task.FromResult<IReadOnlyList<AdoTimelineRecord>>([]);
         }
 
         public Task<AdoArtifactDescriptor?> GetArtifactAsync(
