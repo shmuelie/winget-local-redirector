@@ -2039,21 +2039,23 @@ internal sealed class CatalogService(
             pkg.BuildNumberPattern,
             pkg.BuildNumberRegex);
 
+        int targetCount = Math.Max(1, requestedTop);
         bool needsArtifactPresence = RequiresPackageArtifactPresenceCheck(pkg);
         bool needsStageChecks = HasRequiredStages(pkg.RequiredStages);
         if (needsArtifactPresence || needsStageChecks)
         {
-            filtered = await ApplyAdditionalBuildEligibilityFiltersAsync(
+            return await ApplyAdditionalBuildEligibilityFiltersAsync(
                 org,
                 pkg.Project,
                 filtered,
                 pkg.RequiredStages,
                 pkg.AllowStageWarnings,
+                targetCount,
                 async build => !needsArtifactPresence || await BuildHasRequiredArtifactsForPackageAsync(org, pkg, build.Id, cancellationToken).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
         }
 
-        return filtered.Take(Math.Max(1, requestedTop)).ToList();
+        return filtered.Take(targetCount).ToList();
     }
 
     private async Task<IReadOnlyList<AdoBuildInfo>> FilterBuildsForPipelineSourceAsync(
@@ -2070,16 +2072,16 @@ internal sealed class CatalogService(
             source.BuildNumberPattern,
             source.BuildNumberRegex);
 
-        filtered = await ApplyAdditionalBuildEligibilityFiltersAsync(
+        int targetCount = Math.Max(1, requestedTop);
+        return await ApplyAdditionalBuildEligibilityFiltersAsync(
             org,
             source.Project,
             filtered,
             source.RequiredStages,
             source.AllowStageWarnings,
+            targetCount,
             build => BuildHasRequiredArtifactsForPipelineSourceAsync(org, source, build.Id, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-
-        return filtered.Take(Math.Max(1, requestedTop)).ToList();
     }
 
     private async Task<IReadOnlyList<AdoBuildInfo>> ApplyAdditionalBuildEligibilityFiltersAsync(
@@ -2088,6 +2090,7 @@ internal sealed class CatalogService(
         IReadOnlyList<AdoBuildInfo> builds,
         IReadOnlyList<string>? requiredStages,
         bool allowStageWarnings,
+        int maxResults,
         Func<AdoBuildInfo, Task<bool>> artifactPredicateAsync,
         CancellationToken cancellationToken)
     {
@@ -2097,6 +2100,11 @@ internal sealed class CatalogService(
         List<AdoBuildInfo> eligible = [];
         foreach (AdoBuildInfo build in builds)
         {
+            if (eligible.Count >= maxResults)
+            {
+                break;
+            }
+
             if (!await artifactPredicateAsync(build).ConfigureAwait(false))
             {
                 continue;

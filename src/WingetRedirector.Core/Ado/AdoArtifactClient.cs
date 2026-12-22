@@ -87,7 +87,11 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
         if (!string.IsNullOrWhiteSpace(query.BuildNumberPattern))
         {
-            url.Append($"&buildNumber={Uri.EscapeDataString(query.BuildNumberPattern.Trim())}");
+            string trimmedPattern = query.BuildNumberPattern.Trim();
+            if (IsAdoServerSideBuildNumberPattern(trimmedPattern))
+            {
+                url.Append($"&buildNumber={Uri.EscapeDataString(trimmedPattern)}");
+            }
         }
 
         using HttpResponseMessage response = await SendAuthenticatedGetAsync(
@@ -526,6 +530,17 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
         }
 
         return branch.StartsWith("refs/", StringComparison.OrdinalIgnoreCase) ? branch : $"refs/heads/{branch}";
+    }
+
+    private static bool IsAdoServerSideBuildNumberPattern(string pattern)
+    {
+        if (pattern.Contains('?', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        int starIndex = pattern.IndexOf('*', StringComparison.Ordinal);
+        return starIndex < 0 || starIndex == pattern.Length - 1;
     }
 
     private static string ToAdoReasonFilterValue(AdoBuildReason reason)
