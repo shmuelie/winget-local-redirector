@@ -27,6 +27,8 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || '' }}
 
       - name: Resolve and validate release version
         id: version
@@ -82,6 +84,8 @@ jobs:
             runner: windows-11-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || '' }}
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -186,6 +190,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || '' }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -310,9 +316,11 @@ jobs:
     needs: [validate, release]
     if: ${{ needs.validate.outputs.prerelease != 'true' && !github.event.repository.private }}
     runs-on: windows-latest
+    env:
+      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
     steps:
       - name: Submit update to microsoft/winget-pkgs
-        if: ${{ secrets.WINGET_TOKEN != '' }}
+        if: ${{ env.HAS_WINGET_TOKEN == 'true' }}
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: Shmuelie.WinGetLocalRedirector
