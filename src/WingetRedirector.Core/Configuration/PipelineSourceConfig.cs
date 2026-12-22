@@ -12,6 +12,14 @@ public sealed class PipelineSourceConfig
 
     public string? Branch { get; set; }
 
+    public List<string>? BuildTags { get; set; }
+
+    public List<AdoBuildReason>? BuildReasons { get; set; }
+
+    public string? BuildNumberPattern { get; set; }
+
+    public string? BuildNumberRegex { get; set; }
+
     public string? Channel { get; set; }
 
     public int? BuildsCount { get; set; }

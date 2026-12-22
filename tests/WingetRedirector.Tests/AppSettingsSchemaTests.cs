@@ -55,6 +55,12 @@ public sealed class AppSettingsSchemaTests
         AssertAllPublicPropertiesPresent(
             typeof(GitHubInstallerMappingConfig),
             redirector["properties"]!["GitHubPackages"]!["items"]!["properties"]!["Installers"]!["items"]!.AsObject());
+
+        JsonObject packageSchema = redirector["properties"]!["Packages"]!["items"]!.AsObject();
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildTags"]!.AsObject(), "array"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildReasons"]!.AsObject(), "array"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildNumberPattern"]!.AsObject(), "string"));
+        Assert.True(SchemaAllowsType(packageSchema["properties"]!["BuildNumberRegex"]!.AsObject(), "string"));
     }
 
     [Fact]

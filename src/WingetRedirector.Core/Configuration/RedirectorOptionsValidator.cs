@@ -69,6 +69,16 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
                 failures.Add($"{prefix}:Branch is required when Redirector:RequireBranchFilter is true.");
             }
 
+            if (HasBlankEntries(pkg.BuildTags))
+            {
+                failures.Add($"{prefix}:BuildTags cannot contain blank or whitespace entries.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.BuildNumberRegex) && !IsValidRegex(pkg.BuildNumberRegex))
+            {
+                failures.Add($"{prefix}:BuildNumberRegex ('{pkg.BuildNumberRegex}') is not a valid regular expression.");
+            }
+
             if (pkg.VersionSource == VersionSourceMode.BuildNumberRegex)
             {
                 if (string.IsNullOrWhiteSpace(pkg.VersionRegex))
@@ -132,6 +142,16 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             if (options.RequireBranchFilter && string.IsNullOrWhiteSpace(src.Branch))
             {
                 failures.Add($"{prefix}:Branch is required when Redirector:RequireBranchFilter is true.");
+            }
+
+            if (HasBlankEntries(src.BuildTags))
+            {
+                failures.Add($"{prefix}:BuildTags cannot contain blank or whitespace entries.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.BuildNumberRegex) && !IsValidRegex(src.BuildNumberRegex))
+            {
+                failures.Add($"{prefix}:BuildNumberRegex ('{src.BuildNumberRegex}') is not a valid regular expression.");
             }
 
             if (src.VersionSource == VersionSourceMode.BuildNumberRegex)
@@ -337,4 +357,7 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             return false;
         }
     }
+
+    private static bool HasBlankEntries(IReadOnlyList<string>? values)
+        => values is not null && values.Any(string.IsNullOrWhiteSpace);
 }

@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Core.Ado;
 
@@ -45,18 +46,39 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
     public async Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
         AdoOrgContext org,
-        string project,
-        int definitionId,
-        string? branchName,
-        int top,
+        AdoBuildQuery query,
         CancellationToken cancellationToken = default)
     {
-        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, project);
-        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={definitionId}&resultFilter=succeeded&$top={Math.Max(1, top)}&queryOrder=finishTimeDescending&api-version=7.1");
-        string? normalizedBranch = NormalizeBranch(branchName);
+        string baseUrl = BuildProjectApiBase(org.OrganizationUrl, query.Project);
+        var url = new StringBuilder($"{baseUrl}/_apis/build/builds?definitions={query.DefinitionId}&resultFilter=succeeded&$top={Math.Max(1, query.Top)}&queryOrder=finishTimeDescending&api-version=7.1");
+        string? normalizedBranch = NormalizeBranch(query.BranchName);
         if (!string.IsNullOrWhiteSpace(normalizedBranch))
         {
             url.Append($"&branchName={Uri.EscapeDataString(normalizedBranch)}");
+        }
+
+        List<string> buildTags = query.BuildTags?
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(tag => tag.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+        if (buildTags.Count > 0)
+        {
+            url.Append($"&tagFilters={Uri.EscapeDataString(string.Join(",", buildTags))}");
+        }
+
+        List<string> buildReasons = query.BuildReasons?
+            .Distinct()
+            .Select(ToAdoReasonFilterValue)
+            .ToList() ?? [];
+        if (buildReasons.Count > 0)
+        {
+            url.Append($"&reasonFilter={Uri.EscapeDataString(string.Join(",", buildReasons))}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.BuildNumberPattern))
+        {
+            url.Append($"&buildNumber={Uri.EscapeDataString(query.BuildNumberPattern.Trim())}");
         }
 
         using HttpResponseMessage response = await SendAuthenticatedGetAsync(
@@ -470,6 +492,19 @@ internal sealed class AdoArtifactClient : IAdoArtifactClient, IDisposable
 
         return branch.StartsWith("refs/", StringComparison.OrdinalIgnoreCase) ? branch : $"refs/heads/{branch}";
     }
+
+    private static string ToAdoReasonFilterValue(AdoBuildReason reason)
+        => reason switch
+        {
+            AdoBuildReason.IndividualCI => "individualCI",
+            AdoBuildReason.BatchedCI => "batchedCI",
+            AdoBuildReason.PullRequest => "pullRequest",
+            AdoBuildReason.BuildCompletion => "buildCompletion",
+            AdoBuildReason.ResourceTrigger => "resourceTrigger",
+            AdoBuildReason.ValidateShelveset => "validateShelveset",
+            AdoBuildReason.CheckInShelveset => "checkInShelveset",
+            _ => char.ToLowerInvariant(reason.ToString()[0]) + reason.ToString()[1..],
+        };
 
     private static string NormalizeArtifactPath(string path)
     {

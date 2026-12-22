@@ -31,7 +31,7 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 | `MetadataCacheTtlSeconds` | `integer` (`>= 0`) | `300` | Discovery cache TTL (builds, feed versions, GitHub releases). |
 | `MaxInspectedCacheEntries` | `integer` (`>= 1`) | `500` | Maximum persisted SHA-256 / inspected metadata cache entries. |
 | `CallerHeaderSecret` | `string?` | `null` | Optional secret required in `Windows-Package-Manager` header and used to HMAC-sign download URLs. |
-| `RequireBranchFilter` | `boolean` | `false` | When `true`, requires every `Packages` and `PipelineSources` entry to specify `Branch`. |
+| `RequireBranchFilter` | `boolean` | `false` | When `true`, requires every `Packages` and `PipelineSources` entry to specify `Branch` (exact refs and wildcard patterns are both accepted). |
 | `MetadataCachePath` | `string` | `%LOCALAPPDATA%\winget-local-redirector\metadata-cache.json` | Path to the persisted metadata cache file. |
 
 ## Package & Source Collections
@@ -52,6 +52,16 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 | `BuildNumber` | Uses the ADO build number or normalized GitHub release tag (leading `v` stripped). |
 | `BuildNumberRegex` | Extracts the first capture group (or full match) of `VersionRegex`. |
 | `PackageMetadata` | Prefers manifest `PackageVersion` or inspected MSIX/MSI/PE package version before falling back. |
+
+### Azure Pipelines Build Filters (`Packages`, `PipelineSources`)
+
+| Property | Type | Description |
+|---|---|---|
+| `Branch` | `string?` | Exact branch (`refs/heads/main`) uses server-side `branchName` filtering. Wildcards (`release/*`, `refs/heads/release/*`) are filtered client-side with bounded over-fetching. |
+| `BuildTags` | `string[]?` | Forwarded as `tagFilters` (comma-separated). All configured tags must be present on the build. |
+| `BuildReasons` | `AdoBuildReason[]?` | Forwarded as `reasonFilter` (for example `Manual`, `PullRequest`, `Schedule`, `ResourceTrigger`). |
+| `BuildNumberPattern` | `string?` | Forwarded as `buildNumber` when querying Azure DevOps and matched client-side with glob semantics. |
+| `BuildNumberRegex` | `string?` | Additional client-side regex match against `BuildNumber` (validated at startup, 1-second timeout). |
 
 ### Precedence
 

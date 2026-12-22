@@ -26,6 +26,10 @@ Map a `PackageIdentifier` to an Azure Pipelines `Project` and `DefinitionId`:
         "Project": "MyProject",
         "DefinitionId": 12345,
         "Branch": "refs/heads/main",
+        "BuildTags": ["release", "signed"],
+        "BuildReasons": ["Manual", "PullRequest"],
+        "BuildNumberPattern": "release-*",
+        "BuildNumberRegex": "^release-\\d+$",
         "BuildsCount": 5,
         "VersionSource": "PackageMetadata",
         "Installers": [
@@ -69,6 +73,16 @@ Attach existing WinGet manifests (single-file YAML, multi-file YAML directory, o
 - **`TrustManifestHashes`** (default `true`): Trusts pre-populated `InstallerSha256` values in artifact manifests without downloading installers during inspection.
 - **Strict artifact resolution**: Every installer in a manifest must resolve to a file in the Azure Pipelines build (external URLs not present in the build are skipped).
 
+### Build Discovery Filters
+
+`Packages` and `PipelineSources` support additional Azure Pipelines build filters:
+
+- **`BuildTags`**: forwarded to `_apis/build/builds?tagFilters=...` (comma-separated) and requires all listed tags.
+- **`BuildReasons`**: forwarded to `reasonFilter` (for example `Manual`, `PullRequest`, `Schedule`).
+- **`BuildNumberPattern`**: forwarded to `buildNumber` and matched client-side using glob rules.
+- **`BuildNumberRegex`**: matched client-side with a 1-second regex timeout.
+- **Wildcard `Branch`** (`release/*`, `refs/heads/release/*`): disables server-side `branchName` filtering, over-fetches a bounded window, then filters by `SourceBranch` locally.
+
 ## Multi-Package Auto-Discovery (`PipelineSources`)
 
 For pipelines that publish WinGet YAML/JSON manifests for multiple packages in one artifact, configure `PipelineSources`:
@@ -80,7 +94,11 @@ For pipelines that publish WinGet YAML/JSON manifests for multiple packages in o
       {
         "Project": "MyProject",
         "DefinitionId": 54321,
-        "Branch": "refs/heads/main",
+        "Branch": "refs/heads/release/*",
+        "BuildTags": ["release"],
+        "BuildReasons": ["BuildCompletion", "ResourceTrigger"],
+        "BuildNumberPattern": "release-*",
+        "BuildNumberRegex": "^release-\\d+$",
         "ManifestArtifactName": "winget-manifests",
         "ManifestRootPath": "/",
         "InstallerArtifactName": "drop",

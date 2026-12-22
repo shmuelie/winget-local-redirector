@@ -34,6 +34,10 @@ public static class AppSettingsSchemaGenerator
         ["Project"] = "Azure DevOps project name.",
         ["DefinitionId"] = "Azure Pipelines build definition ID (> 0).",
         ["Branch"] = "Optional Git branch ref filter (e.g., refs/heads/main).",
+        ["BuildTags"] = "Optional Azure Pipelines build tags; only builds containing all tags are returned.",
+        ["BuildReasons"] = "Optional Azure Pipelines build reasons used as reasonFilter.",
+        ["BuildNumberPattern"] = "Optional build number glob matched with FileSystemName.MatchesSimpleExpression.",
+        ["BuildNumberRegex"] = "Optional build number regular expression matched client-side.",
         ["Channel"] = "Optional WinGet channel filter.",
         ["BuildsCount"] = "Optional per-package override for BuildsPerPackage.",
         ["VersionSource"] = "How package versions are derived (BuildNumber, BuildNumberRegex, or PackageMetadata).",
@@ -220,6 +224,13 @@ public static class AppSettingsSchemaGenerator
             case "ReleasesCount":
             case "MaxPackages":
                 obj["minimum"] = 1;
+                break;
+            case "BuildTags":
+                if (obj["items"] is JsonObject buildTagsItems)
+                {
+                    buildTagsItems["minLength"] = 1;
+                    buildTagsItems["pattern"] = ".*\\S.*";
+                }
                 break;
             case "MetadataCacheTtlSeconds":
                 obj["minimum"] = 0;

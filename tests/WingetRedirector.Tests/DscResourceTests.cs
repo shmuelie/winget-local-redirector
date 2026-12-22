@@ -206,13 +206,13 @@ public sealed class DscResourceTests : IDisposable
         // PipelineSource add + update with normalized org slash & root path.
         (int psAdd, _, string psAddErr) = RunDsc(
             ["pipeline-source", "set", "--config", _configPath],
-            """{"Organization":"https://dev.azure.com/contoso/","Project":"Store","DefinitionId":500,"ManifestArtifactName":"manifests","ManifestRootPath":"/winget/","BuildsCount":3}""");
+            """{"Organization":"https://dev.azure.com/contoso/","Project":"Store","DefinitionId":500,"ManifestArtifactName":"manifests","ManifestRootPath":"/winget/","BuildsCount":3,"BuildTags":["release"],"BuildReasons":["PullRequest"],"BuildNumberPattern":"release-*","BuildNumberRegex":"^release-\\d+$"}""");
         Assert.Equal(DscExitCodes.Success, psAdd);
         Assert.Equal(string.Empty, psAddErr);
 
         (int psUpd, string psUpdOut, _) = RunDsc(
             ["pipeline-source", "set", "--config", _configPath],
-            """{"Organization":"https://dev.azure.com/contoso","Project":"store","DefinitionId":500,"ManifestArtifactName":"MANIFESTS","ManifestRootPath":"winget","BuildsCount":6}""");
+            """{"Organization":"https://dev.azure.com/contoso","Project":"store","DefinitionId":500,"ManifestArtifactName":"MANIFESTS","ManifestRootPath":"winget","BuildsCount":6,"BuildTags":["release"],"BuildReasons":["PullRequest"],"BuildNumberPattern":"release-*","BuildNumberRegex":"^release-\\d+$"}""");
         Assert.Equal(DscExitCodes.Success, psUpd);
         Assert.Equal(["BuildsCount"], JsonNode.Parse(SplitLines(psUpdOut)[1])!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
 

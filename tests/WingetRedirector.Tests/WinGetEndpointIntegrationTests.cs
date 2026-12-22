@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using WingetRedirector.Core.Ado;
 using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
@@ -1124,6 +1125,276 @@ public sealed class WinGetEndpointIntegrationTests
     }
 
     [Fact]
+    public void RedirectorOptionsValidator_ValidatesBuildFiltersAndWildcardBranches()
+    {
+        var validator = new RedirectorOptionsValidator();
+        var invalid = new RedirectorOptions
+        {
+            RequireBranchFilter = true,
+            Packages =
+            [
+                new PackageMappingConfig
+                {
+                    PackageIdentifier = "Contoso.Invalid",
+                    Project = "Proj",
+                    DefinitionId = 1,
+                    Branch = "release/*",
+                    BuildTags = ["release", "   "],
+                    BuildNumberRegex = "(",
+                    Installers = [new InstallerMappingConfig { ArtifactName = "drop", FilePattern = "*.exe" }],
+                },
+            ],
+            PipelineSources =
+            [
+                new PipelineSourceConfig
+                {
+                    Project = "Proj",
+                    DefinitionId = 2,
+                    ManifestArtifactName = "manifests",
+                    Branch = "refs/heads/release/*",
+                    BuildTags = ["prod", ""],
+                    BuildNumberRegex = "[",
+                },
+            ],
+        };
+
+        ValidateOptionsResult invalidResult = validator.Validate(null, invalid);
+        Assert.True(invalidResult.Failed);
+        Assert.Contains(invalidResult.Failures, f => f.Contains("BuildTags", StringComparison.Ordinal));
+        Assert.Contains(invalidResult.Failures, f => f.Contains("BuildNumberRegex", StringComparison.Ordinal));
+
+        var valid = new RedirectorOptions
+        {
+            RequireBranchFilter = true,
+            Packages =
+            [
+                new PackageMappingConfig
+                {
+                    PackageIdentifier = "Contoso.Valid",
+                    Project = "Proj",
+                    DefinitionId = 1,
+                    Branch = "release/*",
+                    BuildTags = ["release", "signed"],
+                    BuildNumberRegex = "^rel-\\d+$",
+                    Installers = [new InstallerMappingConfig { ArtifactName = "drop", FilePattern = "*.exe" }],
+                },
+            ],
+            PipelineSources =
+            [
+                new PipelineSourceConfig
+                {
+                    Project = "Proj",
+                    DefinitionId = 2,
+                    ManifestArtifactName = "manifests",
+                    Branch = "refs/heads/release/*",
+                    BuildTags = ["prod"],
+                    BuildNumberRegex = "^rel-\\d+$",
+                },
+            ],
+        };
+
+        Assert.False(validator.Validate(null, valid).Failed);
+    }
+
+    [Fact]
+    public async Task BuildFiltering_WildcardBranchAndBuildNumberRegex_SelectExpectedBuild()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("wildcard-build-filter");
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-wildcard-filter-{Guid.NewGuid():N}.json");
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuildForDefinitionWithBranch(920, 2001, "main-2026", "refs/heads/main", ("drop", "/main.exe", exeBytes));
+        fakeAdo.AddBuildForDefinitionWithBranch(920, 2002, "rel-2026", "refs/heads/release/1.0", ("drop", "/rel.exe", exeBytes));
+
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.WildcardFilter";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.ReleaseFilter",
+                            Project = "SampleProject",
+                            DefinitionId = 920,
+                            Branch = "release/*",
+                            BuildsCount = 1,
+                            BuildNumberRegex = "^rel-\\d+$",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.ReleaseFilter", ct);
+            Assert.NotNull(manifest?.Data);
+            Assert.Equal("rel-2026", manifest!.Data!.Versions[0].PackageVersion);
+
+            Assert.NotNull(fakeAdo.LastBuildQuery);
+            Assert.Null(fakeAdo.LastBuildQuery!.BranchName);
+            Assert.Equal(11, fakeAdo.LastBuildQuery.Top);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task BuildFiltering_CacheKeyIsolation_RespectsDistinctBuildNumberPatterns()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("cache-key-filter");
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-pattern-filter-{Guid.NewGuid():N}.json");
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuildForDefinitionWithBranch(921, 3001, "main-2026", "refs/heads/main", ("drop", "/main.exe", exeBytes));
+        fakeAdo.AddBuildForDefinitionWithBranch(921, 3002, "preview-2026", "refs/heads/main", ("drop", "/preview.exe", exeBytes));
+
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.PatternIsolation";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.MainPattern",
+                            Project = "SampleProject",
+                            DefinitionId = 921,
+                            Branch = "refs/heads/main",
+                            BuildsCount = 1,
+                            BuildNumberPattern = "main-*",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                },
+                            ],
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.PreviewPattern",
+                            Project = "SampleProject",
+                            DefinitionId = 921,
+                            Branch = "refs/heads/main",
+                            BuildsCount = 1,
+                            BuildNumberPattern = "preview-*",
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            ManifestSingleResponseDto? mainManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.MainPattern", ct);
+            ManifestSingleResponseDto? previewManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.PreviewPattern", ct);
+
+            Assert.NotNull(mainManifest?.Data);
+            Assert.NotNull(previewManifest?.Data);
+            Assert.Equal("main-2026", mainManifest!.Data!.Versions[0].PackageVersion);
+            Assert.Equal("preview-2026", previewManifest!.Data!.Versions[0].PackageVersion);
+
+            await app.StopAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AdoArtifactClient_GetSucceededBuilds_UsesConfiguredQueryFilters()
+    {
+        Uri? capturedUri = null;
+        using var handler = new StubHttpMessageHandler(request =>
+        {
+            capturedUri = request.RequestUri;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"value":[]}""", Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var client = new AdoArtifactClient(
+            new StubTokenProvider(),
+            NullLogger<AdoArtifactClient>.Instance,
+            handler);
+
+        var query = new AdoBuildQuery(
+            "Proj",
+            77,
+            5,
+            "release/main",
+            ["signed", "release"],
+            [AdoBuildReason.Manual, AdoBuildReason.PullRequest, AdoBuildReason.BuildCompletion],
+            "2026.*");
+
+        IReadOnlyList<AdoBuildInfo> builds = await client.GetSucceededBuildsAsync(
+            new AdoOrgContext("https://dev.azure.com/example/", "organizations"),
+            query,
+            TestContext.Current.CancellationToken);
+
+        Assert.Empty(builds);
+        Assert.NotNull(capturedUri);
+        string queryString = capturedUri!.Query;
+        Assert.Contains("definitions=77", queryString, StringComparison.Ordinal);
+        Assert.Contains("branchName=refs%2Fheads%2Frelease%2Fmain", queryString, StringComparison.Ordinal);
+        Assert.Contains("tagFilters=signed%2Crelease", queryString, StringComparison.Ordinal);
+        Assert.Contains("reasonFilter=manual%2CpullRequest%2CbuildCompletion", queryString, StringComparison.Ordinal);
+        Assert.Contains("buildNumber=2026.%2A", queryString, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AdoArtifactClient_ReusesContainerArchiveOnceAcrossListingAndReads()
     {
         byte[] zipBytes;
@@ -1442,33 +1713,52 @@ public sealed class WinGetEndpointIntegrationTests
         public int? FailingDefinitionId { get; set; }
         public int? FailingArtifactBuildId { get; set; }
 
+        public AdoBuildQuery? LastBuildQuery { get; private set; }
+
         public void AddBuild(int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
         {
             _builds.Add((buildId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
         }
 
-        public void AddBuildForDefinition(int definitionId, int buildId, string buildNumber, params (string ArtifactName, string Path, byte[] Content)[] files)
+        public void AddBuildForDefinition(
+            int definitionId,
+            int buildId,
+            string buildNumber,
+            params (string ArtifactName, string Path, byte[] Content)[] files)
+            => AddBuildForDefinitionWithBranch(definitionId, buildId, buildNumber, "refs/heads/main", files);
+
+        public void AddBuildForDefinitionWithBranch(
+            int definitionId,
+            int buildId,
+            string buildNumber,
+            string sourceBranch = "refs/heads/main",
+            params (string ArtifactName, string Path, byte[] Content)[] files)
         {
-            _builds.Add((definitionId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, "refs/heads/main"), [.. files]));
+            _builds.Add((definitionId, new AdoBuildInfo(buildId, buildNumber, DateTime.UtcNow, sourceBranch), [.. files]));
         }
 
         public Task<IReadOnlyList<AdoBuildInfo>> GetSucceededBuildsAsync(
             AdoOrgContext org,
-            string project,
-            int definitionId,
-            string? branchName,
-            int top,
+            AdoBuildQuery query,
             CancellationToken cancellationToken = default)
         {
-            if (FailingDefinitionId == definitionId)
+            LastBuildQuery = query;
+
+            if (FailingDefinitionId == query.DefinitionId)
             {
-                throw new InvalidOperationException($"Simulated pipeline failure for {definitionId}.");
+                throw new InvalidOperationException($"Simulated pipeline failure for {query.DefinitionId}.");
             }
 
             List<AdoBuildInfo> matched = _builds
-                .Where(b => b.DefinitionId == definitionId)
+                .Where(b => b.DefinitionId == query.DefinitionId)
                 .Select(b => b.Build)
-                .Take(top)
+                .Where(b =>
+                    string.IsNullOrWhiteSpace(query.BranchName)
+                    || string.Equals(NormalizeBranch(query.BranchName), NormalizeBranch(b.SourceBranch), StringComparison.OrdinalIgnoreCase))
+                .Where(b =>
+                    string.IsNullOrWhiteSpace(query.BuildNumberPattern)
+                    || System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(query.BuildNumberPattern, b.BuildNumber))
+                .Take(query.Top)
                 .ToList();
 
             return Task.FromResult<IReadOnlyList<AdoBuildInfo>>(matched);
@@ -1545,6 +1835,22 @@ public sealed class WinGetEndpointIntegrationTests
                 && string.Equals(f.Path, file.Path, StringComparison.OrdinalIgnoreCase));
 
             return Task.FromResult(new AdoFileStreamResult(new MemoryStream(matched.Content), matched.Content.Length));
+        }
+
+        private static string NormalizeBranch(string? branch)
+        {
+            if (string.IsNullOrWhiteSpace(branch))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = branch.Trim();
+            if (trimmed.StartsWith("refs/", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+
+            return $"refs/heads/{trimmed}";
         }
     }
 }

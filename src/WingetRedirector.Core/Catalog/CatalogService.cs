@@ -98,16 +98,18 @@ internal sealed class CatalogService(
             PackageMappingConfig pkg = entry.Package;
             AdoOrgContext org = ResolveOrg(opts, pkg);
             int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-            string buildsKey = BuildBuildsCacheKey(org, pkg, top);
+            AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
+            string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
 
             IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
                 buildsKey,
-                ct => adoClient.GetSucceededBuildsAsync(org, pkg.Project, pkg.DefinitionId, pkg.Branch, top, ct),
+                ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
                 cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
 
             List<AdoBuildInfo> relevantBuilds = entry.PreloadedBuildManifests is not null
-                ? builds.Where(b => entry.PreloadedBuildManifests.ContainsKey(b.Id)).ToList()
-                : builds.ToList();
+                ? filteredBuilds.Where(b => entry.PreloadedBuildManifests.ContainsKey(b.Id)).ToList()
+                : filteredBuilds.ToList();
 
             if (relevantBuilds.Count == 0)
             {
@@ -334,14 +336,16 @@ internal sealed class CatalogService(
 
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-        string buildsKey = BuildBuildsCacheKey(org, pkg, top);
+        AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
+        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
-            ct => adoClient.GetSucceededBuildsAsync(org, pkg.Project, pkg.DefinitionId, pkg.Branch, top, ct),
+            ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
             cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
 
-        if (builds.Count == 0)
+        if (filteredBuilds.Count == 0)
         {
             logger.LogWarning(
                 "No succeeded builds found for package {PackageIdentifier} (Project={Project}, DefinitionId={DefinitionId}, Branch={Branch}).",
@@ -353,7 +357,7 @@ internal sealed class CatalogService(
         List<PackageVersionDto> versions = [];
         HashSet<string> seenVersions = new(StringComparer.OrdinalIgnoreCase);
 
-        foreach (AdoBuildInfo build in builds)
+        foreach (AdoBuildInfo build in filteredBuilds)
         {
             if (entry.PreloadedBuildManifests is not null && !entry.PreloadedBuildManifests.ContainsKey(build.Id))
             {
@@ -507,14 +511,16 @@ internal sealed class CatalogService(
         PackageMappingConfig pkg = entry.Package;
         AdoOrgContext org = ResolveOrg(opts, pkg);
         int top = Math.Max(1, pkg.BuildsCount ?? opts.BuildsPerPackage);
-        string buildsKey = BuildBuildsCacheKey(org, pkg, top);
+        AdoBuildQuery query = CreateBuildQuery(pkg, top, out string? wildcardBranchPattern);
+        string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, pkg.BuildNumberRegex);
 
         IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
             buildsKey,
-            ct => adoClient.GetSucceededBuildsAsync(org, pkg.Project, pkg.DefinitionId, pkg.Branch, top, ct),
+            ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
             cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, pkg.BuildNumberPattern, pkg.BuildNumberRegex);
 
-        AdoBuildInfo? build = builds.FirstOrDefault(b => b.Id == buildId);
+        AdoBuildInfo? build = filteredBuilds.FirstOrDefault(b => b.Id == buildId);
         if (build is null)
         {
             return null;
@@ -660,17 +666,19 @@ internal sealed class CatalogService(
             {
                 AdoOrgContext org = new(source.Organization ?? opts.DefaultOrganization, source.TenantId ?? opts.DefaultTenantId);
                 int top = Math.Max(1, source.BuildsCount ?? opts.BuildsPerPackage);
-                string buildsKey = $"builds|{org.OrganizationUrl}|{source.Project}|{source.DefinitionId}|{source.Branch ?? ""}|{top}";
+                AdoBuildQuery query = CreateBuildQuery(source, top, out string? wildcardBranchPattern);
+                string buildsKey = BuildBuildsCacheKey(org, query, wildcardBranchPattern, source.BuildNumberRegex);
 
                 IReadOnlyList<AdoBuildInfo> builds = await metadataCache.GetOrFetchBuildsAsync(
                     buildsKey,
-                    ct => adoClient.GetSucceededBuildsAsync(org, source.Project, source.DefinitionId, source.Branch, top, ct),
+                    ct => adoClient.GetSucceededBuildsAsync(org, query, ct),
                     cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<AdoBuildInfo> filteredBuilds = ApplyBuildFilters(builds, wildcardBranchPattern, source.BuildNumberPattern, source.BuildNumberRegex);
 
                 Dictionary<string, Dictionary<int, List<ParsedWinGetYamlManifest>>> discoveredByPkg = new(StringComparer.OrdinalIgnoreCase);
                 bool anyBuildDiscoveryFailed = false;
 
-                foreach (AdoBuildInfo build in builds)
+                foreach (AdoBuildInfo build in filteredBuilds)
                 {
                     IReadOnlyList<ParsedWinGetYamlManifest> manifests;
                     try
@@ -738,7 +746,7 @@ internal sealed class CatalogService(
 
                 foreach ((string pkgId, Dictionary<int, List<ParsedWinGetYamlManifest>> byBuild) in discoveredByPkg)
                 {
-                    ParsedWinGetYamlManifest? latest = builds
+                    ParsedWinGetYamlManifest? latest = filteredBuilds
                         .SelectMany(b => byBuild.GetValueOrDefault(b.Id) ?? [])
                         .FirstOrDefault();
 
@@ -751,6 +759,10 @@ internal sealed class CatalogService(
                         Project = source.Project,
                         DefinitionId = source.DefinitionId,
                         Branch = source.Branch,
+                        BuildTags = source.BuildTags,
+                        BuildReasons = source.BuildReasons,
+                        BuildNumberPattern = source.BuildNumberPattern,
+                        BuildNumberRegex = source.BuildNumberRegex,
                         Channel = source.Channel,
                         BuildsCount = source.BuildsCount,
                         VersionSource = source.VersionSource,
@@ -791,7 +803,19 @@ internal sealed class CatalogService(
         int buildId,
         CancellationToken cancellationToken)
     {
-        string key = $"pipeline-discover|{org.OrganizationUrl}|{source.Project}|{buildId}|{source.ManifestArtifactName}|{source.ManifestRootPath}";
+        string key = string.Join('|',
+            "pipeline-discover",
+            org.OrganizationUrl,
+            source.Project,
+            source.DefinitionId.ToString(),
+            source.Branch ?? string.Empty,
+            source.BuildNumberPattern ?? string.Empty,
+            source.BuildNumberRegex ?? string.Empty,
+            BuildCacheListSegment(source.BuildTags),
+            BuildCacheListSegment(source.BuildReasons?.Select(ToAdoBuildReasonName)),
+            buildId.ToString(),
+            source.ManifestArtifactName,
+            source.ManifestRootPath);
         return await metadataCache.GetOrCreateArtifactMetadataAsync(key, async ct =>
         {
             AdoArtifactDescriptor? artifact = await adoClient
@@ -1871,8 +1895,157 @@ internal sealed class CatalogService(
         _ => "exe",
     };
 
-    private static string BuildBuildsCacheKey(AdoOrgContext org, PackageMappingConfig pkg, int top)
-        => $"builds|{org.OrganizationUrl}|{pkg.Project}|{pkg.DefinitionId}|{pkg.Branch ?? ""}|{top}";
+    private static AdoBuildQuery CreateBuildQuery(
+        PackageMappingConfig pkg,
+        int requestedTop,
+        out string? wildcardBranchPattern)
+    {
+        wildcardBranchPattern = NormalizeWildcardBranchPattern(pkg.Branch);
+        bool requiresClientFiltering = wildcardBranchPattern is not null
+            || !string.IsNullOrWhiteSpace(pkg.BuildNumberPattern)
+            || !string.IsNullOrWhiteSpace(pkg.BuildNumberRegex);
+        int fetchTop = ComputeBuildFetchTop(requestedTop, requiresClientFiltering);
+
+        return new AdoBuildQuery(
+            pkg.Project,
+            pkg.DefinitionId,
+            fetchTop,
+            wildcardBranchPattern is null ? pkg.Branch : null,
+            pkg.BuildTags,
+            pkg.BuildReasons,
+            pkg.BuildNumberPattern);
+    }
+
+    private static AdoBuildQuery CreateBuildQuery(
+        PipelineSourceConfig source,
+        int requestedTop,
+        out string? wildcardBranchPattern)
+    {
+        wildcardBranchPattern = NormalizeWildcardBranchPattern(source.Branch);
+        bool requiresClientFiltering = wildcardBranchPattern is not null
+            || !string.IsNullOrWhiteSpace(source.BuildNumberPattern)
+            || !string.IsNullOrWhiteSpace(source.BuildNumberRegex);
+        int fetchTop = ComputeBuildFetchTop(requestedTop, requiresClientFiltering);
+
+        return new AdoBuildQuery(
+            source.Project,
+            source.DefinitionId,
+            fetchTop,
+            wildcardBranchPattern is null ? source.Branch : null,
+            source.BuildTags,
+            source.BuildReasons,
+            source.BuildNumberPattern);
+    }
+
+    private static string BuildBuildsCacheKey(
+        AdoOrgContext org,
+        AdoBuildQuery query,
+        string? wildcardBranchPattern,
+        string? buildNumberRegex)
+        => string.Join('|',
+            "builds",
+            org.OrganizationUrl,
+            query.Project,
+            query.DefinitionId.ToString(),
+            query.Top.ToString(),
+            query.BranchName ?? string.Empty,
+            wildcardBranchPattern ?? string.Empty,
+            query.BuildNumberPattern ?? string.Empty,
+            buildNumberRegex ?? string.Empty,
+            BuildCacheListSegment(query.BuildTags),
+            BuildCacheListSegment(query.BuildReasons?.Select(ToAdoBuildReasonName)));
+
+    private static IReadOnlyList<AdoBuildInfo> ApplyBuildFilters(
+        IReadOnlyList<AdoBuildInfo> builds,
+        string? wildcardBranchPattern,
+        string? buildNumberPattern,
+        string? buildNumberRegex)
+    {
+        IEnumerable<AdoBuildInfo> filtered = builds;
+
+        if (!string.IsNullOrWhiteSpace(wildcardBranchPattern))
+        {
+            filtered = filtered.Where(build =>
+            {
+                if (string.IsNullOrWhiteSpace(build.SourceBranch))
+                {
+                    return false;
+                }
+
+                string sourceBranch = NormalizeBranchRef(build.SourceBranch);
+                return FileSystemName.MatchesSimpleExpression(wildcardBranchPattern, sourceBranch);
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(buildNumberPattern))
+        {
+            string pattern = buildNumberPattern.Trim();
+            filtered = filtered.Where(build => FileSystemName.MatchesSimpleExpression(pattern, build.BuildNumber));
+        }
+
+        if (!string.IsNullOrWhiteSpace(buildNumberRegex))
+        {
+            var regex = new Regex(buildNumberRegex, RegexOptions.None, TimeSpan.FromSeconds(1));
+            filtered = filtered.Where(build => regex.IsMatch(build.BuildNumber));
+        }
+
+        return filtered.ToList();
+    }
+
+    private static int ComputeBuildFetchTop(int requestedTop, bool requiresClientFiltering)
+        => requiresClientFiltering
+            ? Math.Clamp(Math.Max(requestedTop * 3, requestedTop + 10), requestedTop, 100)
+            : requestedTop;
+
+    private static string? NormalizeWildcardBranchPattern(string? branch)
+    {
+        if (string.IsNullOrWhiteSpace(branch))
+        {
+            return null;
+        }
+
+        string trimmed = branch.Trim();
+        if (!HasGlobWildcards(trimmed))
+        {
+            return null;
+        }
+
+        return NormalizeBranchRef(trimmed);
+    }
+
+    private static bool HasGlobWildcards(string value)
+        => value.IndexOf('*', StringComparison.Ordinal) >= 0
+            || value.IndexOf('?', StringComparison.Ordinal) >= 0;
+
+    private static string NormalizeBranchRef(string branch)
+    {
+        string trimmed = branch.Trim();
+        if (trimmed.StartsWith("refs/", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        if (trimmed.StartsWith("heads/", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"refs/{trimmed}";
+        }
+
+        return $"refs/heads/{trimmed.TrimStart('/')}";
+    }
+
+    private static string BuildCacheListSegment(IEnumerable<string>? values)
+        => values is null
+            ? string.Empty
+            : string.Join(
+                ',',
+                values
+                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                    .Select(value => value.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(value => value, StringComparer.OrdinalIgnoreCase));
+
+    private static string ToAdoBuildReasonName(AdoBuildReason reason)
+        => reason.ToString();
 
     private static string BuildInspectionCacheKey(AdoOrgContext org, PackageMappingConfig pkg, int buildId, InstallerMappingConfig mapping)
     {
