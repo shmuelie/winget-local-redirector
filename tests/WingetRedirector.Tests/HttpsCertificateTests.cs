@@ -1,0 +1,310 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Configuration;
+using WingetRedirector.Core;
+using WingetRedirector.Server;
+using Xunit;
+
+namespace WingetRedirector.Tests;
+
+public sealed class HttpsCertificateTests
+{
+    private const int HResultErrorCancelled = unchecked((int)0x800704C7);
+
+    [Fact]
+    public void Inspect_ClassifiesMissingUntrustedTrustedAndCustomConfigured()
+    {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore();
+        var manager = new HttpsCertificateManager(store, new FakeProcessRunner(), () => now);
+
+        // 1. No certificates -> Missing
+        Assert.Equal(HttpsCertificateStatus.Missing, manager.Inspect().Status);
+
+        // 2. Expired dev cert or cert without ASP.NET dev OID -> still Missing
+        using X509Certificate2 expiredCert = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now.AddYears(-2));
+        using X509Certificate2 nonDevCert = CreateNonDevCert(now);
+        store.AddPersonalCertificate(CloneWithPrivateKey(expiredCert));
+        store.AddPersonalCertificate(CloneWithPrivateKey(nonDevCert));
+        Assert.Equal(HttpsCertificateStatus.Missing, manager.Inspect().Status);
+
+        // 3. Valid dev cert in My but not in Root -> PresentButUntrusted
+        using X509Certificate2 untrustedDevCert = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now.AddDays(-1));
+        store.AddPersonalCertificate(CloneWithPrivateKey(untrustedDevCert));
+        HttpsCertificateCheckResult untrustedResult = manager.Inspect();
+        Assert.Equal(HttpsCertificateStatus.PresentButUntrusted, untrustedResult.Status);
+        Assert.Equal(untrustedDevCert.Thumbprint, untrustedResult.Thumbprint);
+
+        // 4. Adding a newer dev cert that IS trusted prefers the trusted cert
+        using X509Certificate2 trustedDevCert = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now);
+        store.AddPersonalCertificate(CloneWithPrivateKey(trustedDevCert));
+        store.AddTrustedRootCertificate(X509CertificateLoader.LoadCertificate(trustedDevCert.Export(X509ContentType.Cert)));
+        HttpsCertificateCheckResult trustedResult = manager.Inspect();
+        Assert.Equal(HttpsCertificateStatus.Trusted, trustedResult.Status);
+        Assert.Equal(trustedDevCert.Thumbprint, trustedResult.Thumbprint);
+
+        // 5. Custom Kestrel certificate configuration takes precedence even when store is empty
+        var emptyStore = new FakeCertificateStore();
+        var emptyManager = new HttpsCertificateManager(emptyStore, new FakeProcessRunner(), () => now);
+        IConfiguration customConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kestrel:Endpoints:Https:Url"] = "https://localhost:50443",
+                ["Kestrel:Endpoints:Https:Certificate:Path"] = "C:\\certs\\custom.pfx",
+            })
+            .Build();
+        Assert.Equal(HttpsCertificateStatus.CustomConfigured, emptyManager.Inspect(customConfig).Status);
+
+        IConfiguration defaultCertConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kestrel:Certificates:Default:Subject"] = "localhost",
+            })
+            .Build();
+        Assert.Equal(HttpsCertificateStatus.CustomConfigured, emptyManager.Inspect(defaultCertConfig).Status);
+    }
+
+    [Fact]
+    public void CreateSelfSignedLocalhostDevCertificate_ProducesUsableAspNetCompatibleCert()
+    {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        using X509Certificate2 cert = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now);
+
+        Assert.True(cert.HasPrivateKey);
+        Assert.True(HttpsCertificateManager.IsUsableAspNetDevCertificate(cert, now));
+        Assert.Contains("CN=localhost", cert.Subject, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(cert.Extensions.OfType<X509Extension>(), e => e.Oid?.Value == HttpsCertificateManager.AspNetDevCertOid);
+    }
+
+    [Fact]
+    public async Task InstallAndTrustAsync_UsesSelfContainedFallbackWhenDotNetMissing()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore();
+        var runner = new FakeProcessRunner { Result = new ProcessRunResult(2, string.Empty, "not found", NotFound: true) };
+        var manager = new HttpsCertificateManager(store, runner, () => now);
+
+        HttpsCertificateInstallResult result = await manager.InstallAndTrustAsync(ct);
+
+        Assert.Equal(HttpsCertificateInstallStatus.Succeeded, result.Status);
+        Assert.Equal(1, store.PersonalCertificatesCount);
+        Assert.Equal(1, store.TrustedRootCount);
+        Assert.Equal(HttpsCertificateStatus.Trusted, manager.Inspect().Status);
+
+        // Second call is idempotent -> AlreadyTrusted without invoking dotnet again.
+        int callsBefore = runner.CallCount;
+        HttpsCertificateInstallResult second = await manager.InstallAndTrustAsync(ct);
+        Assert.Equal(HttpsCertificateInstallStatus.AlreadyTrusted, second.Status);
+        Assert.Equal(callsBefore, runner.CallCount);
+    }
+
+    [Fact]
+    public async Task InstallAndTrustAsync_TrustsExistingUntrustedCertWithoutDuplicatingPersonalCert()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore();
+        using X509Certificate2 existing = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now);
+        store.AddPersonalCertificate(CloneWithPrivateKey(existing));
+
+        var runner = new FakeProcessRunner { Result = new ProcessRunResult(2, string.Empty, "not found", NotFound: true) };
+        var manager = new HttpsCertificateManager(store, runner, () => now);
+
+        HttpsCertificateInstallResult result = await manager.InstallAndTrustAsync(ct);
+
+        Assert.Equal(HttpsCertificateInstallStatus.Succeeded, result.Status);
+        Assert.Equal(1, store.PersonalCertificatesCount);
+        Assert.Equal(1, store.TrustedRootCount);
+        Assert.Equal(existing.Thumbprint, manager.Inspect().Thumbprint);
+    }
+
+    [Fact]
+    public async Task InstallAndTrustAsync_HandlesDotNetTrustDeclinedWithoutDoublePrompt()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore();
+        var runner = new FakeProcessRunner
+        {
+            OnRun = () =>
+            {
+                using X509Certificate2 created = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now);
+                store.AddPersonalCertificate(CloneWithPrivateKey(created));
+                return new ProcessRunResult(5, string.Empty, "Trusting the HTTPS development certificate was requested. A confirmation prompt will be displayed... The certificate was not trusted.");
+            },
+        };
+        var manager = new HttpsCertificateManager(store, runner, () => now);
+
+        HttpsCertificateInstallResult result = await manager.InstallAndTrustAsync(ct);
+
+        Assert.Equal(HttpsCertificateInstallStatus.Cancelled, result.Status);
+        Assert.Equal(0, store.TrustedRootCount);
+        Assert.Equal(HttpsCertificateStatus.PresentButUntrusted, manager.Inspect().Status);
+    }
+
+    [Fact]
+    public async Task InstallAndTrustAsync_HandlesSelfContainedTrustDialogCancellation()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore { ThrowCancelOnRootAdd = true };
+        var runner = new FakeProcessRunner { Result = new ProcessRunResult(2, string.Empty, "not found", NotFound: true) };
+        var manager = new HttpsCertificateManager(store, runner, () => now);
+
+        HttpsCertificateInstallResult result = await manager.InstallAndTrustAsync(ct);
+
+        Assert.Equal(HttpsCertificateInstallStatus.Cancelled, result.Status);
+        Assert.Equal(HttpsCertificateStatus.PresentButUntrusted, manager.Inspect().Status);
+    }
+
+    [Fact]
+    public void TrayMenu_DegradedAndRunningStates_ReflectCertificateAndServerState()
+    {
+        var degradedState = new TrayMenuState(
+            AppVersion: "0.6.0",
+            ServerRunning: false,
+            CertificateStatus: HttpsCertificateStatus.Missing,
+            ServerUrl: "https://localhost:50443",
+            PackageCount: 2,
+            SourceCount: 1,
+            InspectedEntryCount: 0,
+            SourceOperationInProgress: false,
+            CertificateOperationInProgress: false);
+
+        IReadOnlyList<TrayMenuItem> degradedMenu = TrayApplicationContext.BuildMenuItems(degradedState);
+        Assert.Contains("HTTPS certificate required (server stopped)", degradedMenu[0].Text);
+        TrayMenuItem installItem = Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
+        Assert.True(installItem.IsEnabled);
+        Assert.Equal("Install & Trust HTTPS Certificate", installItem.Text);
+        Assert.False(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
+        Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuOpenConfig).IsEnabled);
+        Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuOpenLogs).IsEnabled);
+        Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuExit).IsEnabled);
+        Assert.Contains("HTTPS certificate required", TrayApplicationContext.FormatTrayTooltip(false, "https://localhost:50443", HttpsCertificateStatus.Missing));
+
+        // Busy state disables the install menu item.
+        IReadOnlyList<TrayMenuItem> busyMenu = TrayApplicationContext.BuildMenuItems(degradedState with { CertificateOperationInProgress = true });
+        Assert.False(Assert.Single(busyMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert).IsEnabled);
+
+        // Running state enables Add to WinGet Sources and displays active URL.
+        var runningState = degradedState with { ServerRunning = true, CertificateStatus = HttpsCertificateStatus.Trusted };
+        IReadOnlyList<TrayMenuItem> runningMenu = TrayApplicationContext.BuildMenuItems(runningState);
+        Assert.Contains("https://localhost:50443", runningMenu[0].Text);
+        Assert.True(Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
+        Assert.Equal("WinGet Local Redirector (https://localhost:50443)", TrayApplicationContext.FormatTrayTooltip(true, "https://localhost:50443", HttpsCertificateStatus.Trusted));
+    }
+
+    [Fact]
+    public async Task ExecuteInstallAndStartAsync_TransitionsServerStateAndHandlesCancellationAndErrors()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. Degraded -> install succeeds -> server starts cleanly
+        bool startCalled = false;
+        TrayCertificateTransitionResult started = await TrayApplicationContext.ExecuteInstallAndStartAsync(
+            currentlyRunning: false,
+            currentStatus: HttpsCertificateStatus.Missing,
+            installCertificateAsync: _ => Task.FromResult(new HttpsCertificateInstallResult(HttpsCertificateInstallStatus.Succeeded, "Installed.")),
+            startOrRestartServerAsync: _ =>
+            {
+                startCalled = true;
+                return Task.FromResult("https://localhost:50443");
+            },
+            cancellationToken: ct);
+        Assert.True(startCalled);
+        Assert.True(started.ServerStarted);
+        Assert.Equal(TrayBalloonSeverity.Info, started.BalloonSeverity);
+        Assert.Equal(HttpsCertificateStatus.Trusted, started.UpdatedCertificateStatus);
+        Assert.Contains("https://localhost:50443", started.BalloonMessage);
+
+        // 2. Degraded -> user cancels trust prompt -> server is NOT started
+        bool startCalledOnCancel = false;
+        TrayCertificateTransitionResult cancelled = await TrayApplicationContext.ExecuteInstallAndStartAsync(
+            currentlyRunning: false,
+            currentStatus: HttpsCertificateStatus.Missing,
+            installCertificateAsync: _ => Task.FromResult(new HttpsCertificateInstallResult(HttpsCertificateInstallStatus.Cancelled, "Cancelled.")),
+            startOrRestartServerAsync: _ =>
+            {
+                startCalledOnCancel = true;
+                return Task.FromResult("https://localhost:50443");
+            },
+            cancellationToken: ct);
+        Assert.False(startCalledOnCancel);
+        Assert.False(cancelled.ServerStarted);
+        Assert.Equal(TrayBalloonSeverity.Warning, cancelled.BalloonSeverity);
+        Assert.Equal(HttpsCertificateStatus.Missing, cancelled.UpdatedCertificateStatus);
+
+        // 3. Degraded -> cert installed, but Kestrel start throws -> error balloon, no unhandled exception
+        TrayCertificateTransitionResult startFailed = await TrayApplicationContext.ExecuteInstallAndStartAsync(
+            currentlyRunning: false,
+            currentStatus: HttpsCertificateStatus.Missing,
+            installCertificateAsync: _ => Task.FromResult(new HttpsCertificateInstallResult(HttpsCertificateInstallStatus.Succeeded, "Installed.")),
+            startOrRestartServerAsync: _ => throw new IOException("Port 50443 is already in use."),
+            cancellationToken: ct);
+        Assert.False(startFailed.ServerStarted);
+        Assert.Equal(TrayBalloonSeverity.Error, startFailed.BalloonSeverity);
+        Assert.Contains("50443", startFailed.BalloonMessage);
+    }
+
+    private static X509Certificate2 CreateNonDevCert(DateTimeOffset now)
+    {
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=example.local", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using X509Certificate2 ephemeral = req.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(1));
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
+    }
+
+    private static X509Certificate2 CloneWithPrivateKey(X509Certificate2 source)
+        => X509CertificateLoader.LoadPkcs12(source.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
+
+    private sealed class FakeCertificateStore : IHttpsCertificateStore
+    {
+        private readonly List<byte[]> _personalPfx = [];
+        private readonly HashSet<string> _trustedRoots = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool ThrowCancelOnRootAdd { get; set; }
+        public int PersonalCertificatesCount => _personalPfx.Count;
+        public int TrustedRootCount => _trustedRoots.Count;
+
+        public IReadOnlyList<X509Certificate2> GetPersonalCertificates()
+            => _personalPfx
+                .Select(pfx => X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.Exportable))
+                .ToList();
+
+        public IReadOnlySet<string> GetTrustedRootThumbprints()
+            => new HashSet<string>(_trustedRoots, StringComparer.OrdinalIgnoreCase);
+
+        public void AddPersonalCertificate(X509Certificate2 certificate)
+            => _personalPfx.Add(certificate.Export(X509ContentType.Pfx));
+
+        public void AddTrustedRootCertificate(X509Certificate2 publicCertificate)
+        {
+            if (ThrowCancelOnRootAdd)
+            {
+                throw new CryptographicException("The operation was canceled by the user.") { HResult = HResultErrorCancelled };
+            }
+
+            _trustedRoots.Add(publicCertificate.Thumbprint);
+        }
+    }
+
+    private sealed class FakeProcessRunner : IExternalProcessRunner
+    {
+        public int CallCount { get; private set; }
+        public ProcessRunResult Result { get; set; } = new(0, string.Empty, string.Empty);
+        public Func<ProcessRunResult>? OnRun { get; set; }
+
+        public bool IsElevated() => false;
+
+        public Task<ProcessRunResult> RunAsync(
+            string fileName,
+            IReadOnlyList<string> arguments,
+            bool elevate,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return Task.FromResult(OnRun is not null ? OnRun() : Result);
+        }
+    }
+}
