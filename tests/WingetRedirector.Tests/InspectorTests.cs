@@ -224,6 +224,39 @@ public sealed class InspectorTests
     }
 
     [Fact]
+    public async Task FontInspectorAndZipInspector_DetectStandaloneAndNestedFonts()
+    {
+        byte[] fakeFontBytes = Encoding.UTF8.GetBytes("synthetic-opentype-font");
+        string expectedSha = Convert.ToHexStringLower(SHA256.HashData(fakeFontBytes));
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var inspector = new CompositeInstallerInspector();
+
+        await using (var fontStream = new MemoryStream(fakeFontBytes))
+        {
+            InspectedArtifactMetadata meta = await inspector.InspectStreamAsync(fontStream, "ContosoSans-Regular.ttf", mapping: null, ct);
+            Assert.Equal("font", meta.InstallerType);
+            Assert.Equal("neutral", meta.Architecture);
+            Assert.Equal(expectedSha, meta.InstallerSha256);
+        }
+
+        await using (var zipStream = new MemoryStream())
+        {
+            await DeterministicZipBuilder.WriteDeterministicZipAsync(
+                zipStream,
+                [new("fonts/ContosoSans-Bold.otf", _ => Task.FromResult<Stream>(new MemoryStream(fakeFontBytes)))],
+                ct);
+            zipStream.Position = 0;
+
+            InspectedArtifactMetadata zipMeta = await inspector.InspectStreamAsync(zipStream, "ContosoSans.zip", mapping: null, ct);
+            Assert.Equal("zip", zipMeta.InstallerType);
+            Assert.Equal("font", zipMeta.NestedInstallerType);
+            Assert.Equal("neutral", zipMeta.Architecture);
+            Assert.NotNull(zipMeta.NestedInstallerFiles);
+            Assert.Equal("fonts/ContosoSans-Bold.otf", zipMeta.NestedInstallerFiles![0].RelativeFilePath);
+        }
+    }
+
+    [Fact]
     public async Task ZipInspector_ThrowsWhenConfiguredNestedInstallerFileIsMissing()
     {
         await using var zipStream = new MemoryStream();

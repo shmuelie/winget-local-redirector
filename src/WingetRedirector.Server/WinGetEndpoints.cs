@@ -52,8 +52,9 @@ public static class WinGetEndpoints
 
             HttpRequest httpRequest = httpContext.Request;
             string baseUrl = $"{httpRequest.Scheme}://{httpRequest.Host}{httpRequest.PathBase}";
+            string? contractVersion = httpRequest.Headers["Version"].FirstOrDefault();
             ManifestSingleResponseDto? manifest = await catalog
-                .GetManifestAsync(packageIdentifier, version, channel, baseUrl, cancellationToken)
+                .GetManifestAsync(packageIdentifier, version, channel, baseUrl, cancellationToken, contractVersion)
                 .ConfigureAwait(false);
 
             if (manifest is null)

@@ -20,7 +20,7 @@ internal sealed class GitHubCatalogService(
 {
     private static readonly string[] DirectInstallerExtensions =
     [
-        ".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".zip",
+        ".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".zip", ".ttf", ".otf", ".ttc", ".otc",
     ];
 
     private static readonly IReadOnlyList<string> UnsupportedQueryParams = ["Channel", "Market"];
@@ -560,6 +560,7 @@ internal sealed class GitHubCatalogService(
             NestedInstallerType = mapping?.NestedInstallerType ?? template?.NestedInstallerType ?? inspected?.NestedInstallerType,
             NestedInstallerFiles = nestedFiles,
             ArchiveBinariesDependOnPath = mapping?.ArchiveBinariesDependOnPath ?? template?.ArchiveBinariesDependOnPath,
+            DesiredStateConfiguration = mapping?.DesiredStateConfiguration ?? template?.DesiredStateConfiguration,
         };
 
         return new ResolvedGitHubInstaller(dto, inspected);
@@ -1019,6 +1020,11 @@ internal sealed class GitHubCatalogService(
             return "zip";
         }
 
+        if (FontMetadataInspector.IsFontExtension(lower))
+        {
+            return "font";
+        }
+
         return "exe";
     }
 
@@ -1046,7 +1052,9 @@ internal sealed class GitHubCatalogService(
             return "x86";
         }
 
-        if (lower.EndsWith(".msixbundle", StringComparison.Ordinal) || lower.EndsWith(".appxbundle", StringComparison.Ordinal))
+        if (lower.EndsWith(".msixbundle", StringComparison.Ordinal)
+            || lower.EndsWith(".appxbundle", StringComparison.Ordinal)
+            || FontMetadataInspector.IsFontExtension(lower))
         {
             return "neutral";
         }

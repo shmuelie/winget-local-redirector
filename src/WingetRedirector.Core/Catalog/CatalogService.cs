@@ -30,7 +30,8 @@ public interface ICatalogService
         string? version,
         string? channel,
         string baseUrl,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? contractVersion = null);
 
     Task<ArtifactDownloadPlan?> PrepareArtifactDownloadAsync(
         string packageIdentifier,
@@ -60,7 +61,9 @@ internal sealed class CatalogService(
     GitHubCatalogService githubCatalog,
     ILogger<CatalogService> logger) : ICatalogService
 {
-    private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0"];
+    private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0", "1.12.0", "1.28.0"];
+    private static readonly Version ContractVersion112 = new(1, 12, 0);
+    private static readonly Version ContractVersion128 = new(1, 28, 0);
     private static readonly IReadOnlyList<string> UnsupportedQueryParams = ["Channel", "Market"];
     private static readonly IReadOnlyList<string> UnsupportedMatchFields = ["Market"];
 
@@ -293,7 +296,24 @@ internal sealed class CatalogService(
         string? version,
         string? channel,
         string baseUrl,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? contractVersion = null)
+    {
+        ManifestSingleResponseDto? response = await GetManifestCoreAsync(
+            packageIdentifier,
+            version,
+            channel,
+            baseUrl,
+            cancellationToken).ConfigureAwait(false);
+        return ApplyContractVersionCompatibility(response, contractVersion);
+    }
+
+    private async Task<ManifestSingleResponseDto?> GetManifestCoreAsync(
+        string packageIdentifier,
+        string? version,
+        string? channel,
+        string baseUrl,
+        CancellationToken cancellationToken)
     {
         RedirectorOptions opts = optionsMonitor.CurrentValue;
 
@@ -1286,8 +1306,9 @@ internal sealed class CatalogService(
             "appx" => [".appx", ".appxbundle"],
             "msi" or "wix" => [".msi"],
             "zip" => [".zip"],
+            "font" => [".ttf", ".otf", ".ttc", ".otc"],
             "exe" or "inno" or "nullsoft" or "burn" or "portable" => [".exe"],
-            _ => [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".zip"],
+            _ => [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".zip", ".ttf", ".otf", ".ttc", ".otc"],
         };
 
         string? arch = yamlInstaller.Architecture;
@@ -1640,6 +1661,7 @@ internal sealed class CatalogService(
                 PortableCommandAlias = n.PortableCommandAlias,
             }).ToList() ?? yaml?.NestedInstallerFiles ?? inspected.NestedInstallerFiles,
             ArchiveBinariesDependOnPath = cfg.ArchiveBinariesDependOnPath ?? yaml?.ArchiveBinariesDependOnPath,
+            DesiredStateConfiguration = cfg.DesiredStateConfiguration ?? yaml?.DesiredStateConfiguration,
         };
     }
 
@@ -1922,8 +1944,131 @@ internal sealed class CatalogService(
         ".appx" or ".appxbundle" => "appx",
         ".msi" => "msi",
         ".zip" => "zip",
+        ".ttf" or ".otf" or ".ttc" or ".otc" => "font",
         _ => "exe",
     };
+
+    internal static ManifestSingleResponseDto? ApplyContractVersionCompatibility(
+        ManifestSingleResponseDto? response,
+        string? contractVersion)
+    {
+        if (response?.Data is null || string.IsNullOrWhiteSpace(contractVersion))
+        {
+            return response;
+        }
+
+        if (!TryParseContractVersion(contractVersion, out Version? negotiated))
+        {
+            return response;
+        }
+
+        bool allowFont = negotiated >= ContractVersion112;
+        bool allowDsc = negotiated >= ContractVersion128;
+        if (allowFont && allowDsc)
+        {
+            return response;
+        }
+
+        List<PackageVersionDto> filteredVersions = [];
+        foreach (PackageVersionDto ver in response.Data.Versions)
+        {
+            List<InstallerDto> filteredInstallers = [];
+            foreach (InstallerDto inst in ver.Installers)
+            {
+                if (!allowFont && (string.Equals(inst.InstallerType, "font", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(inst.NestedInstallerType, "font", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (!allowDsc && inst.DesiredStateConfiguration is not null)
+                {
+                    filteredInstallers.Add(CloneWithoutDesiredStateConfiguration(inst));
+                }
+                else
+                {
+                    filteredInstallers.Add(inst);
+                }
+            }
+
+            if (filteredInstallers.Count > 0)
+            {
+                filteredVersions.Add(new PackageVersionDto
+                {
+                    PackageVersion = ver.PackageVersion,
+                    Channel = ver.Channel,
+                    DefaultLocale = ver.DefaultLocale,
+                    Locales = ver.Locales,
+                    Installers = filteredInstallers,
+                });
+            }
+        }
+
+        if (filteredVersions.Count == 0)
+        {
+            return null;
+        }
+
+        return new ManifestSingleResponseDto
+        {
+            Data = new PackageManifestDto
+            {
+                PackageIdentifier = response.Data.PackageIdentifier,
+                Versions = filteredVersions,
+            },
+            ContinuationToken = response.ContinuationToken,
+            UnsupportedQueryParameters = response.UnsupportedQueryParameters,
+            RequiredQueryParameters = response.RequiredQueryParameters,
+        };
+    }
+
+    private static bool TryParseContractVersion(string raw, out Version? parsed)
+    {
+        string trimmed = raw.Trim();
+        int dash = trimmed.IndexOf('-');
+        if (dash >= 0)
+        {
+            trimmed = trimmed[..dash];
+        }
+
+        return Version.TryParse(trimmed, out parsed);
+    }
+
+    private static InstallerDto CloneWithoutDesiredStateConfiguration(InstallerDto inst)
+        => new()
+        {
+            InstallerIdentifier = inst.InstallerIdentifier,
+            InstallerSha256 = inst.InstallerSha256,
+            InstallerUrl = inst.InstallerUrl,
+            Architecture = inst.Architecture,
+            InstallerLocale = inst.InstallerLocale,
+            Platform = inst.Platform,
+            MinimumOSVersion = inst.MinimumOSVersion,
+            InstallerType = inst.InstallerType,
+            Scope = inst.Scope,
+            SignatureSha256 = inst.SignatureSha256,
+            InstallModes = inst.InstallModes,
+            InstallerSwitches = inst.InstallerSwitches,
+            InstallerSuccessCodes = inst.InstallerSuccessCodes,
+            ExpectedReturnCodes = inst.ExpectedReturnCodes,
+            UpgradeBehavior = inst.UpgradeBehavior,
+            Commands = inst.Commands,
+            Protocols = inst.Protocols,
+            FileExtensions = inst.FileExtensions,
+            Dependencies = inst.Dependencies,
+            PackageFamilyName = inst.PackageFamilyName,
+            ProductCode = inst.ProductCode,
+            Capabilities = inst.Capabilities,
+            RestrictedCapabilities = inst.RestrictedCapabilities,
+            ReleaseDate = inst.ReleaseDate,
+            ElevationRequirement = inst.ElevationRequirement,
+            AppsAndFeaturesEntries = inst.AppsAndFeaturesEntries,
+            NestedInstallerType = inst.NestedInstallerType,
+            NestedInstallerFiles = inst.NestedInstallerFiles,
+            RepairBehavior = inst.RepairBehavior,
+            ArchiveBinariesDependOnPath = inst.ArchiveBinariesDependOnPath,
+            DesiredStateConfiguration = null,
+        };
 
     private static AdoBuildQuery CreateBuildQuery(
         PackageMappingConfig pkg,

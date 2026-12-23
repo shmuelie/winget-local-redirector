@@ -238,6 +238,10 @@ public sealed class InstallerDto
     [JsonPropertyName("ArchiveBinariesDependOnPath")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ArchiveBinariesDependOnPath { get; init; }
+
+    [JsonPropertyName("DesiredStateConfiguration")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesiredStateConfigurationDto? DesiredStateConfiguration { get; init; }
 }
 
 public sealed class InstallerSwitchesDto
@@ -352,4 +356,45 @@ public sealed class NestedInstallerFileDto
     [JsonPropertyName("PortableCommandAlias")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PortableCommandAlias { get; init; }
+}
+
+public sealed class DesiredStateConfigurationDto
+{
+    [JsonPropertyName("PowerShell")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<PowerShellDscModuleDto>? PowerShell { get; set; }
+
+    [JsonPropertyName("DSCv3")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DscV3ConfigurationDto? DSCv3 { get; set; }
+}
+
+public sealed class PowerShellDscModuleDto
+{
+    [JsonPropertyName("RepositoryUrl")]
+    public string RepositoryUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("ModuleName")]
+    public string ModuleName { get; set; } = string.Empty;
+
+    [JsonPropertyName("Resources")]
+    public List<PowerShellDscResourceDto> Resources { get; set; } = [];
+}
+
+public sealed class PowerShellDscResourceDto
+{
+    [JsonPropertyName("Name")]
+    public string Name { get; set; } = string.Empty;
+}
+
+public sealed class DscV3ConfigurationDto
+{
+    [JsonPropertyName("Resources")]
+    public List<DscV3ResourceDto> Resources { get; set; } = [];
+}
+
+public sealed class DscV3ResourceDto
+{
+    [JsonPropertyName("Type")]
+    public string Type { get; set; } = string.Empty;
 }

@@ -10,7 +10,7 @@ internal sealed class ZipMetadataInspector(
     IEnumerable<IInstallerMetadataInspector> innerInspectors,
     ILogger? logger = null) : IInstallerMetadataInspector
 {
-    private static readonly string[] AutoDiscoverExtensions = [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe"];
+    private static readonly string[] AutoDiscoverExtensions = [".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".ttf", ".otf", ".ttc", ".otc"];
 
     public bool CanInspect(string fileNameOrPath, string? configuredInstallerType)
         => Path.GetExtension(fileNameOrPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
@@ -45,6 +45,7 @@ internal sealed class ZipMetadataInspector(
                     ".appx" or ".appxbundle" => "appx",
                     ".msi" => "msi",
                     ".exe" => "exe",
+                    ".ttf" or ".otf" or ".ttc" or ".otc" => "font",
                     _ => null,
                 };
 

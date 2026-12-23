@@ -203,6 +203,10 @@ public sealed class WinGetEndpointIntegrationTests
                 Assert.Equal("Test.Redirector", data.GetProperty("SourceIdentifier").GetString());
                 Assert.Equal("none", data.GetProperty("Authentication").GetProperty("AuthenticationType").GetString());
                 Assert.Contains("Market", data.GetProperty("UnsupportedPackageMatchFields").EnumerateArray().Select(e => e.GetString()));
+                string?[] supportedVersions = data.GetProperty("ServerSupportedVersions").EnumerateArray().Select(e => e.GetString()).ToArray();
+                Assert.Contains("1.10.0", supportedVersions);
+                Assert.Contains("1.12.0", supportedVersions);
+                Assert.Contains("1.28.0", supportedVersions);
             }
 
             // Empty search returns 204 No Content per WinGet 1.10 OpenAPI spec
@@ -1811,6 +1815,158 @@ public sealed class WinGetEndpointIntegrationTests
         finally
         {
             WingetRedirector.Core.Win32IconLoader.Destroy(handle);
+        }
+    }
+
+    [Fact]
+    public async Task ContractVersionNegotiation_FiltersFontAndDesiredStateConfigurationForOlderClients()
+    {
+        byte[] exeBytes = File.ReadAllBytes(typeof(WinGetEndpointIntegrationTests).Assembly.Location);
+        byte[] fontBytes = Encoding.UTF8.GetBytes("synthetic-font-payload");
+
+        var fakeAdo = new FakeAdoArtifactClient();
+        fakeAdo.AddBuildForDefinition(990, 1201, "1.0.0",
+            ("drop", "/app/tool-x64.exe", exeBytes),
+            ("fonts", "/fonts/ContosoSans.ttf", fontBytes));
+
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"winget-test-ver-{Guid.NewGuid():N}.json");
+        try
+        {
+            WebApplication app = Program.BuildWebApplication([], useTrayParentWindow: false, builder =>
+            {
+                builder.WebHost.UseTestServer();
+                builder.Services.RemoveAll<IAdoArtifactClient>();
+                builder.Services.AddSingleton<IAdoArtifactClient>(fakeAdo);
+                builder.Services.Configure<RedirectorOptions>(opts =>
+                {
+                    opts.SourceIdentifier = "Test.Versions";
+                    opts.MetadataCachePath = tempCachePath;
+                    opts.PipelineSources = [];
+                    opts.Packages =
+                    [
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.DscTool",
+                            PackageName = "Contoso DSC Tool",
+                            Publisher = "Contoso",
+                            License = "MIT",
+                            ShortDescription = "Tool with DSCv3 metadata",
+                            Project = "SampleProject",
+                            DefinitionId = 990,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "drop",
+                                    FilePattern = "*.exe",
+                                    InstallerType = "portable",
+                                    Architecture = "x64",
+                                    DesiredStateConfiguration = new DesiredStateConfigurationDto
+                                    {
+                                        DSCv3 = new DscV3ConfigurationDto
+                                        {
+                                            Resources = [new DscV3ResourceDto { Type = "Contoso.DscTool/Config" }],
+                                        },
+                                    },
+                                },
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "fonts",
+                                    FilePattern = "*.ttf",
+                                },
+                            ],
+                        },
+                        new PackageMappingConfig
+                        {
+                            PackageIdentifier = "Contoso.FontOnly",
+                            PackageName = "Contoso Sans",
+                            Publisher = "Contoso",
+                            License = "OFL-1.1",
+                            ShortDescription = "Font-only package",
+                            Project = "SampleProject",
+                            DefinitionId = 990,
+                            Installers =
+                            [
+                                new InstallerMappingConfig
+                                {
+                                    ArtifactName = "fonts",
+                                    FilePattern = "*.ttf",
+                                },
+                            ],
+                        },
+                    ];
+                });
+            });
+
+            CancellationToken ct = TestContext.Current.CancellationToken;
+            await app.StartAsync(ct);
+            HttpClient client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:50443/");
+
+            // 1.28.0 returns both portable + font installers and DesiredStateConfiguration.
+            using (var req128 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.DscTool"))
+            {
+                req128.Headers.Add("Version", "1.28.0");
+                HttpResponseMessage resp = await client.SendAsync(req128, ct);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                ManifestSingleResponseDto? manifest = await resp.Content.ReadFromJsonAsync<ManifestSingleResponseDto>(ct);
+                IReadOnlyList<InstallerDto> installers = manifest!.Data!.Versions[0].Installers;
+                Assert.Equal(2, installers.Count);
+                InstallerDto portable = Assert.Single(installers, i => i.InstallerType == "portable");
+                Assert.Equal("Contoso.DscTool/Config", portable.DesiredStateConfiguration!.DSCv3!.Resources[0].Type);
+                InstallerDto font = Assert.Single(installers, i => i.InstallerType == "font");
+                Assert.Equal("neutral", font.Architecture);
+            }
+
+            // 1.12.0 keeps font installer but omits 1.28.0 DesiredStateConfiguration.
+            using (var req112 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.DscTool"))
+            {
+                req112.Headers.Add("Version", "1.12.0");
+                HttpResponseMessage resp = await client.SendAsync(req112, ct);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                ManifestSingleResponseDto? manifest = await resp.Content.ReadFromJsonAsync<ManifestSingleResponseDto>(ct);
+                IReadOnlyList<InstallerDto> installers = manifest!.Data!.Versions[0].Installers;
+                Assert.Equal(2, installers.Count);
+                Assert.All(installers, i => Assert.Null(i.DesiredStateConfiguration));
+                Assert.Contains(installers, i => i.InstallerType == "font");
+            }
+
+            // 1.10.0 omits both DesiredStateConfiguration and font installers.
+            using (var req110 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.DscTool"))
+            {
+                req110.Headers.Add("Version", "1.10.0");
+                HttpResponseMessage resp = await client.SendAsync(req110, ct);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                ManifestSingleResponseDto? manifest = await resp.Content.ReadFromJsonAsync<ManifestSingleResponseDto>(ct);
+                InstallerDto onlyInstaller = Assert.Single(manifest!.Data!.Versions[0].Installers);
+                Assert.Equal("portable", onlyInstaller.InstallerType);
+                Assert.Null(onlyInstaller.DesiredStateConfiguration);
+            }
+
+            // Font-only package returns 200 for 1.12.0 and 204 No Content for 1.10.0.
+            using (var fontReq112 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.FontOnly"))
+            {
+                fontReq112.Headers.Add("Version", "1.12.0");
+                HttpResponseMessage resp = await client.SendAsync(fontReq112, ct);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            }
+
+            using (var fontReq110 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.FontOnly"))
+            {
+                fontReq110.Headers.Add("Version", "1.10.0");
+                HttpResponseMessage resp = await client.SendAsync(fontReq110, ct);
+                Assert.Equal(HttpStatusCode.NoContent, resp.StatusCode);
+            }
+
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                File.Delete(tempCachePath);
+            }
         }
     }
 

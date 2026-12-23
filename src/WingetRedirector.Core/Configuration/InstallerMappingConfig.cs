@@ -65,6 +65,8 @@ public sealed class InstallerMappingConfig
     public DependenciesDto? Dependencies { get; set; }
 
     public bool? ArchiveBinariesDependOnPath { get; set; }
+
+    public DesiredStateConfigurationDto? DesiredStateConfiguration { get; set; }
 }
 
 public sealed class NestedInstallerFileConfig
