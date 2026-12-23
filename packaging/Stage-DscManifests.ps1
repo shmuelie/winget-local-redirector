@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Stamps and copies DSC v3 resource manifests (*.dsc.resource.json) into a target directory.
+    Generates and stages DSC v3 resource manifests (*.dsc.resource.json) into a target directory
+    using Shmuelie.Dsc.Hosting via 'WingetRedirector.Server dsc manifest export'.
 #>
 param(
     [Parameter(Mandatory)]
@@ -8,7 +9,14 @@ param(
 
     [string]$Version,
 
-    [string]$Executable = 'WingetRedirector.Server.exe'
+    [string]$Executable = 'WingetRedirector.Server.exe',
+
+    [ValidateSet('cli', 'both', 'jsonrpc')]
+    [string]$Transport = 'cli',
+
+    [string]$GeneratorExecutable,
+
+    [switch]$Bundle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,22 +26,31 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
 }
 
-$templateDir = Join-Path $PSScriptRoot 'dsc'
-if (-not (Test-Path $templateDir)) {
-    throw "DSC manifest template directory not found at '$templateDir'."
-}
-
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
-$templates = Get-ChildItem -Path $templateDir -Filter '*.dsc.resource.json' -File
-if ($templates.Count -eq 0) {
-    throw "No *.dsc.resource.json templates found in '$templateDir'."
+$exportArgs = @(
+    'dsc',
+    'manifest',
+    'export',
+    '--dir', $OutputDirectory,
+    '--executable', $Executable,
+    '--version', $Version,
+    '--transport', $Transport
+)
+if ($Bundle) {
+    $exportArgs += '--bundle'
 }
 
-foreach ($tpl in $templates) {
-    $content = (Get-Content -LiteralPath $tpl.FullName -Raw) `
-        -replace '\{\{VERSION\}\}', $Version `
-        -replace '\{\{EXECUTABLE\}\}', $Executable
-    $destPath = Join-Path $OutputDirectory $tpl.Name
-    [System.IO.File]::WriteAllText($destPath, $content, [System.Text.UTF8Encoding]::new($false))
+if (-not [string]::IsNullOrWhiteSpace($GeneratorExecutable) -and (Test-Path -LiteralPath $GeneratorExecutable)) {
+    & $GeneratorExecutable @exportArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to export DSC manifests via '$GeneratorExecutable' (exit code $LASTEXITCODE)."
+    }
+}
+else {
+    $serverProject = Join-Path $PSScriptRoot '..\src\WingetRedirector.Server\WingetRedirector.Server.csproj'
+    & dotnet run --project $serverProject --no-launch-profile -- @exportArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to export DSC manifests via 'dotnet run' (exit code $LASTEXITCODE)."
+    }
 }
