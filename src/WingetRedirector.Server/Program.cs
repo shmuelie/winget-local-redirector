@@ -45,7 +45,8 @@ public static class Program
                 Console.In,
                 Console.Out,
                 Console.Error,
-                Console.IsInputRedirected);
+                Console.IsInputRedirected,
+                version: AppVersion);
         }
 
         if (args.Length > 0 && args[0].Equals("source", StringComparison.OrdinalIgnoreCase))
@@ -403,7 +404,9 @@ public static class Program
             DSC v3 Resources:
               dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,
                                       pipeline-source, feed-package, feed-source, github-package,
-                                      github-source)
+                                      github-source); supports --what-if, --config, --input
+              dsc rpc                 Start persistent DSC v3 JSON-RPC 2.0 server over stdio
+              dsc manifest <cmd>      List, print, or export *.dsc.resource.json manifests
             """);
     }
 

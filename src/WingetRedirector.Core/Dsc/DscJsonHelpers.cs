@@ -1,40 +1,59 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
+using Shmuelie.Dsc.Hosting;
 
 namespace WingetRedirector.Core.Dsc;
 
 internal static class DscJsonHelpers
 {
-    private static readonly JsonDocumentOptions InputParseOptions = new()
+    public static JsonObject ParseInputElement(JsonElement? properties)
     {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    public static JsonObject ParseInputObject(string? rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
+        if (properties is null || properties.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
         {
             return new JsonObject();
         }
 
-        JsonNode? node;
-        try
+        if (properties.Value.ValueKind != JsonValueKind.Object)
         {
-            node = JsonNode.Parse(rawJson, documentOptions: InputParseOptions);
-        }
-        catch (JsonException ex)
-        {
-            throw new DscException(DscExitCodes.InvalidInput, $"Invalid JSON input: {ex.Message}", ex);
+            throw new DscResourceInputException("DSC resource input must be a JSON object.");
         }
 
+        JsonNode? node = JsonNode.Parse(properties.Value.GetRawText());
         if (node is not JsonObject obj)
         {
-            throw new DscException(DscExitCodes.InvalidInput, "DSC resource input must be a JSON object.");
+            throw new DscResourceInputException("DSC resource input must be a JSON object.");
         }
 
         return obj;
+    }
+
+    public static JsonElement ToJsonElement(JsonObject obj)
+        => JsonSerializer.SerializeToElement(obj, DscJsonContext.Default.JsonObject);
+
+    public static (string ConfigPath, bool EchoConfigPath) ResolveConfigPath(
+        JsonObject rawInput,
+        string defaultConfigPath)
+    {
+        foreach (KeyValuePair<string, JsonNode?> kvp in rawInput)
+        {
+            if (kvp.Key.Equals("ConfigPath", StringComparison.OrdinalIgnoreCase))
+            {
+                if (kvp.Value is null)
+                {
+                    break;
+                }
+
+                if (kvp.Value is JsonValue val && val.TryGetValue(out string? path) && !string.IsNullOrWhiteSpace(path))
+                {
+                    return (Environment.ExpandEnvironmentVariables(path.Trim()), true);
+                }
+
+                throw new DscResourceInputException("Property 'ConfigPath' must be a non-empty string.");
+            }
+        }
+
+        return (defaultConfigPath, false);
     }
 
     public static JsonObject CanonicalizeInputKeys<T>(JsonObject rawInput, JsonTypeInfo<T> typeInfo)
@@ -50,8 +69,7 @@ internal static class DscJsonHelpers
         {
             if (!allowed.TryGetValue(kvp.Key, out string? canonicalName))
             {
-                throw new DscException(
-                    DscExitCodes.InvalidInput,
+                throw new DscResourceInputException(
                     $"Unknown property '{kvp.Key}' for resource type '{typeInfo.Type.Name}'.");
             }
 
@@ -68,14 +86,14 @@ internal static class DscJsonHelpers
             T? value = JsonSerializer.Deserialize(input, typeInfo);
             if (value is null)
             {
-                throw new DscException(DscExitCodes.InvalidInput, "Failed to deserialize DSC resource input.");
+                throw new DscResourceInputException("Failed to deserialize DSC resource input.");
             }
 
             return value;
         }
         catch (JsonException ex)
         {
-            throw new DscException(DscExitCodes.InvalidInput, $"Invalid input property value: {ex.Message}", ex);
+            throw new DscResourceInputException($"Invalid input property value: {ex.Message}", ex);
         }
     }
 
@@ -83,106 +101,6 @@ internal static class DscJsonHelpers
     {
         JsonNode? node = JsonSerializer.SerializeToNode(value, typeInfo);
         return node as JsonObject ?? new JsonObject();
-    }
-
-    public static bool DeepEquals(JsonNode? left, JsonNode? right)
-    {
-        if (left is null && right is null)
-        {
-            return true;
-        }
-
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        if (left is JsonObject leftObj && right is JsonObject rightObj)
-        {
-            return ObjectsEqual(leftObj, rightObj);
-        }
-
-        if (left is JsonArray leftArr && right is JsonArray rightArr)
-        {
-            if (leftArr.Count != rightArr.Count)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < leftArr.Count; i++)
-            {
-                if (!DeepEquals(leftArr[i], rightArr[i]))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        if (left is JsonValue leftVal && right is JsonValue rightVal)
-        {
-            return ValuesEqual(leftVal, rightVal);
-        }
-
-        return false;
-    }
-
-    private static bool ObjectsEqual(JsonObject left, JsonObject right)
-    {
-        var rightMap = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
-        foreach (KeyValuePair<string, JsonNode?> kvp in right)
-        {
-            rightMap[kvp.Key] = kvp.Value;
-        }
-
-        var leftKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (KeyValuePair<string, JsonNode?> kvp in left)
-        {
-            leftKeys.Add(kvp.Key);
-            rightMap.TryGetValue(kvp.Key, out JsonNode? rightValue);
-            if (!DeepEquals(kvp.Value, rightValue))
-            {
-                return false;
-            }
-        }
-
-        foreach (KeyValuePair<string, JsonNode?> kvp in right)
-        {
-            if (leftKeys.Contains(kvp.Key))
-            {
-                continue;
-            }
-
-            if (kvp.Value is not null)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool ValuesEqual(JsonValue left, JsonValue right)
-    {
-        JsonElement leftEl = JsonSerializer.SerializeToElement(left, DscJsonContext.Default.JsonNode);
-        JsonElement rightEl = JsonSerializer.SerializeToElement(right, DscJsonContext.Default.JsonNode);
-
-        if (leftEl.ValueKind != rightEl.ValueKind)
-        {
-            return false;
-        }
-
-        return leftEl.ValueKind switch
-        {
-            JsonValueKind.Null or JsonValueKind.Undefined => true,
-            JsonValueKind.True or JsonValueKind.False => leftEl.GetBoolean() == rightEl.GetBoolean(),
-            JsonValueKind.String => string.Equals(leftEl.GetString(), rightEl.GetString(), StringComparison.Ordinal),
-            JsonValueKind.Number => leftEl.TryGetDecimal(out decimal ld) && rightEl.TryGetDecimal(out decimal rd)
-                ? ld == rd
-                : leftEl.GetDouble().Equals(rightEl.GetDouble()),
-            _ => string.Equals(leftEl.GetRawText(), rightEl.GetRawText(), StringComparison.Ordinal),
-        };
     }
 
     public static List<string> ComputeDiff(
@@ -201,7 +119,7 @@ internal static class DscJsonHelpers
 
             desiredNormalized.TryGetPropertyValue(key, out JsonNode? desiredVal);
             actualNormalized.TryGetPropertyValue(key, out JsonNode? actualVal);
-            if (!DeepEquals(desiredVal, actualVal))
+            if (!DscFileUtilities.JsonNodeDeepEquals(desiredVal, actualVal))
             {
                 diff.Add(key);
             }

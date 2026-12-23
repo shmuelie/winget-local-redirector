@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
+using Shmuelie.Dsc.Hosting;
 using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Core.Dsc;
@@ -48,7 +49,7 @@ public sealed class ConfigFileStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new DscException(DscExitCodes.IoError, $"Failed to read configuration file '{fullPath}': {ex.Message}", ex);
+            throw new IOException($"Failed to read configuration file '{fullPath}': {ex.Message}", ex);
         }
 
         if (string.IsNullOrWhiteSpace(text))
@@ -71,12 +72,12 @@ public sealed class ConfigFileStore
         }
         catch (JsonException ex)
         {
-            throw new DscException(DscExitCodes.IoError, $"Configuration file '{fullPath}' contains invalid JSON: {ex.Message}", ex);
+            throw new IOException($"Configuration file '{fullPath}' contains invalid JSON: {ex.Message}", ex);
         }
 
         if (parsed is not JsonObject rootObj)
         {
-            throw new DscException(DscExitCodes.IoError, $"Configuration file '{fullPath}' root must be a JSON object.");
+            throw new IOException($"Configuration file '{fullPath}' root must be a JSON object.");
         }
 
         string sectionKey = RedirectorOptions.SectionName;
@@ -107,7 +108,10 @@ public sealed class ConfigFileStore
         };
     }
 
-    public static TResult Mutate<TResult>(string configPath, Func<ConfigDocument, (bool ShouldSave, TResult Result)> action)
+    public static TResult Mutate<TResult>(
+        string configPath,
+        Func<ConfigDocument, (bool ShouldSave, TResult Result)> action,
+        bool whatIf = false)
     {
         string fullPath = Path.GetFullPath(configPath);
         string mutexName = BuildMutexName(fullPath);
@@ -127,7 +131,7 @@ public sealed class ConfigFileStore
 
             if (!acquired)
             {
-                throw new DscException(DscExitCodes.IoError, $"Timed out acquiring lock for configuration file '{fullPath}'.");
+                throw new IOException($"Timed out acquiring lock for configuration file '{fullPath}'.");
             }
 
             ConfigDocument doc = Load(fullPath);
@@ -136,7 +140,10 @@ public sealed class ConfigFileStore
             {
                 RedirectorOptions candidate = DeserializeOptions(doc.RedirectorNode, fullPath);
                 ValidateOptions(candidate);
-                SaveAtomically(fullPath, doc.Root);
+                if (!whatIf)
+                {
+                    SaveAtomically(fullPath, doc.Root);
+                }
             }
 
             return result;
@@ -159,8 +166,7 @@ public sealed class ConfigFileStore
         }
         catch (JsonException ex)
         {
-            throw new DscException(
-                DscExitCodes.InvalidInput,
+            throw new DscResourceInputException(
                 $"Failed to parse Redirector configuration from '{sourceLabel}': {ex.Message}",
                 ex);
         }
@@ -174,44 +180,20 @@ public sealed class ConfigFileStore
             string message = validation.Failures is not null
                 ? string.Join("; ", validation.Failures)
                 : validation.FailureMessage ?? "Configuration validation failed.";
-            throw new DscException(DscExitCodes.ValidationFailed, $"Invalid Redirector configuration: {message}");
+            throw new DscResourceInputException($"Invalid Redirector configuration: {message}");
         }
     }
 
     private static void SaveAtomically(string fullPath, JsonObject root)
     {
-        string? directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        string tempPath = Path.Combine(
-            directory ?? ".",
-            $".appsettings.{Guid.NewGuid():N}.tmp");
-
         try
         {
             string json = JsonSerializer.Serialize(root, DscIndentedJsonContext.Default.JsonObject);
-            File.WriteAllText(tempPath, json + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tempPath, fullPath, overwrite: true);
+            DscFileUtilities.WriteAllTextUtf8NoBomAtomic(fullPath, json + Environment.NewLine);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new DscException(DscExitCodes.IoError, $"Failed to write configuration file '{fullPath}': {ex.Message}", ex);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch (IOException)
-                {
-                }
-            }
+            throw new IOException($"Failed to write configuration file '{fullPath}': {ex.Message}", ex);
         }
     }
 
