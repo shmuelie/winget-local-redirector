@@ -1,0 +1,57 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+Local Redirector for WinGet (winget-local-redirector) incorporates components
+from the open-source projects listed below. The original copyright notices and
+the licenses under which these components are provided are included below.
+
+================================================================================
+1. .NET Runtime and ASP.NET Core
+   https://github.com/dotnet/runtime
+   https://github.com/dotnet/aspnetcore
+   License: MIT License
+   Copyright (c) .NET Foundation and Contributors
+
+2. Microsoft.Extensions.Http / Microsoft.Extensions.Options.ConfigurationExtensions
+   https://github.com/dotnet/runtime
+   License: MIT License
+   Copyright (c) .NET Foundation and Contributors
+
+3. Microsoft Authentication Library for .NET (MSAL.NET) & WAM Broker
+   - Microsoft.Identity.Client
+   - Microsoft.Identity.Client.Broker
+   - Microsoft.IdentityModel.Abstractions
+   - Microsoft.Identity.Client.NativeInterop (msalruntime)
+   https://github.com/AzureAD/microsoft-authentication-library-for-dotnet
+   License: MIT License
+   Copyright (c) Microsoft Corporation
+
+4. YamlDotNet
+   https://github.com/aaubry/YamlDotNet
+   License: MIT License
+   Copyright (c) Antoine Aubry and contributors
+
+5. Shmuelie.Dsc.Hosting
+   https://github.com/shmuelie/Shmuelie.Dsc
+   License: MIT License
+   Copyright (c) Shmueli Englard
+
+================================================================================
+MIT License Text
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
