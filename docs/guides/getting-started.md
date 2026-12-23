@@ -1,3 +1,8 @@
+---
+title: Getting Started
+description: Trust the localhost HTTPS certificate, install WinGet Local Redirector via WinGet, ZIP, or MSIX, and register the WinGet REST source.
+---
+
 # Getting Started
 
 This guide walks through trusting the localhost HTTPS certificate, installing WinGet Local Redirector, and registering it as a WinGet REST source.

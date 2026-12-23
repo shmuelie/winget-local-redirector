@@ -1,3 +1,8 @@
+---
+title: REST API Endpoints
+description: WinGet REST Source 1.28.0 HTTP endpoints and streaming artifact download routes exposed by WinGet Local Redirector over loopback HTTPS.
+---
+
 # REST API Endpoints
 
 WinGet Local Redirector implements the **WinGet REST Source `1.28.0`** contract (also advertising `1.4.0`, `1.6.0`, `1.10.0`, and `1.12.0`) over loopback HTTPS with PascalCase JSON serialization.

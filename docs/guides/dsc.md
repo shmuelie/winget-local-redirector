@@ -1,3 +1,8 @@
+---
+title: Declarative Configuration (DSC v3)
+description: Manage appsettings.json declaratively with the 8 native Shmuelie.WinGetLocalRedirector DSC v3 resources via dsc or winget configure.
+---
+
 # Declarative Configuration (DSC v3)
 
 WinGet Local Redirector ships **8 native DSC v3 resources** under the `Shmuelie.WinGetLocalRedirector` namespace, powered by [`Shmuelie.Dsc.Hosting`](https://github.com/shmuelie/Shmuelie.Dsc) and `Shmuelie.Dsc.SchemaGen`, so you can manage `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`.

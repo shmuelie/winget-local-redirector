@@ -1,6 +1,7 @@
 ---
 _layout: landing
 title: WinGet Local Redirector
+description: Localhost Native AOT WinGet REST Source (1.28.0) for Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases using local Windows credentials.
 ---
 
 # WinGet Local Redirector

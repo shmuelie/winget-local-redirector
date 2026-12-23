@@ -1,3 +1,8 @@
+---
+title: Azure Artifacts Feeds
+description: Serve Windows binaries from NuGet, npm, PyPI, and Cargo Azure Artifacts feeds with view filtering and on-the-fly archive transcoding.
+---
+
 # Azure Artifacts Feeds
 
 WinGet Local Redirector can serve Windows binaries and installers stored in **Azure Artifacts** feeds (`NuGet`, `Npm`, `PyPi`, and `Cargo`) using your local Entra ID WAM credentials.

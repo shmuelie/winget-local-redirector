@@ -1,3 +1,8 @@
+---
+title: Azure Pipelines Build Artifacts
+description: Serve Azure Pipelines build artifacts in WinGet using Entra ID WAM broker authentication, Packages, PipelineSources, and WinGet manifests.
+---
+
 # Azure Pipelines Build Artifacts
 
 WinGet Local Redirector serves succeeded Azure Pipelines builds directly using your signed-in Windows Entra ID account via the MSAL Windows Account Manager (WAM) broker.

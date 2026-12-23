@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Generates MSIX visual PNG assets from assets/icon.svg (or assets/icon.png fallback) into packaging/Assets.
+    Generates MSIX visual PNG assets from assets/logo.svg (or an optional PNG fallback) into packaging/Assets.
 #>
 param(
-    [string]$SvgPath = (Join-Path $PSScriptRoot '..\assets\icon.svg'),
-    [string]$PngMasterPath = (Join-Path $PSScriptRoot '..\assets\icon.png'),
+    [string]$SvgPath = (Join-Path $PSScriptRoot '..\assets\logo.svg'),
+    [string]$PngMasterPath = '',
     [string]$OutputDir = (Join-Path $PSScriptRoot 'Assets')
 )
 
@@ -68,7 +68,7 @@ elseif ($magick) {
         if ($LASTEXITCODE -ne 0) { throw "magick failed for $($spec.Name)" }
     }
 }
-elseif (Test-Path $PngMasterPath) {
+elseif (-not [string]::IsNullOrWhiteSpace($PngMasterPath) -and (Test-Path $PngMasterPath)) {
     $master = [System.Drawing.Bitmap]::FromFile((Resolve-Path $PngMasterPath).Path)
     try {
         foreach ($spec in $squareSpecs) {

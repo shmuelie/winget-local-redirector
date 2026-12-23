@@ -1,3 +1,8 @@
+---
+title: CLI Reference
+description: Command-line options for wlr / WingetRedirector.Server.exe and WingetRedirector.Tray.exe, including server flags, source management, and dsc commands.
+---
+
 # CLI Reference
 
 WinGet Local Redirector ships two Native AOT executables:
