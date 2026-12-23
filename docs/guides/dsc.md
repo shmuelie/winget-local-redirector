@@ -1,26 +1,27 @@
 # Declarative Configuration (DSC v3)
 
-WinGet Local Redirector ships **8 native DSC v3 command-based resources** under the `Shmuelie.WinGetLocalRedirector` namespace so you can manage `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`.
+WinGet Local Redirector ships **8 native DSC v3 resources** under the `Shmuelie.WinGetLocalRedirector` namespace, powered by [`Shmuelie.Dsc.Hosting`](https://github.com/shmuelie/Shmuelie.Dsc) and `Shmuelie.Dsc.SchemaGen`, so you can manage `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`.
 
-Because they are native command-based resources (not legacy MOF scripts), they run in the invoking user's context, work under MSIX Desktop Bridge `%APPDATA%` redirection, preserve unrelated JSON keys (`$schema`, `Logging`, `Kestrel`), validate every change with `RedirectorOptionsValidator` before atomic save, and trigger live hot-reload in the running tray server.
+Because they are native command-based (and JSON-RPC 2.0) resources rather than legacy MOF scripts, they run in the invoking user's context, work under MSIX Desktop Bridge `%APPDATA%` redirection, preserve unrelated JSON keys (`$schema`, `Logging`, `Kestrel`), validate every change with `RedirectorOptionsValidator` before atomic save, support `--what-if` dry runs, and trigger live hot-reload in the running tray server.
 
 ## Available Resources
 
 | Resource Type | Scope / Key | Operations |
 |---|---|---|
-| `Shmuelie.WinGetLocalRedirector/Config` | Complete `Redirector` section | `get`, `test`, `set`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/Settings` | Top-level scalar settings only (preserves all arrays) | `get`, `test`, `set`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/Package` | `Packages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set`, `delete`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/PipelineSource` | `PipelineSources[]` entry (composite key) | `get`, `test`, `set`, `delete`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/FeedPackage` | `FeedPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set`, `delete`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/FeedSource` | `FeedSources[]` entry (composite key) | `get`, `test`, `set`, `delete`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/GitHubPackage` | `GitHubPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set`, `delete`, `export`, `schema` |
-| `Shmuelie.WinGetLocalRedirector/GitHubSource` | `GitHubSources[]` entry (composite key) | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Config` | Complete `Redirector` section | `get`, `test`, `set` (`--what-if`), `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Settings` | Top-level scalar settings only (preserves all arrays) | `get`, `test`, `set` (`--what-if`), `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Package` | `Packages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/PipelineSource` | `PipelineSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/FeedPackage` | `FeedPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/FeedSource` | `FeedSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/GitHubPackage` | `GitHubPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/GitHubSource` | `GitHubSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 
 ## Discovery
 
-- **MSIX Install**: All 8 `*.dsc.resource.json` manifests are packaged at the MSIX root pointing to `wlr.exe` and are discovered automatically by DSC v3's `Microsoft.Windows.Appx/Discover` extension — no `PATH` edits required.
+- **MSIX Install**: All 8 `*.dsc.resource.json` manifests are generated via `wlr dsc manifest export` and packaged at the MSIX root pointing to `wlr.exe` (CLI transport by default for DSC 3.3+ compatibility), where DSC v3's `Microsoft.Windows.Appx/Discover` extension finds them automatically — no `PATH` edits required.
 - **Standalone ZIP**: All 8 manifests ship in the ZIP root pointing to `WingetRedirector.Server.exe`. Add the install folder to `PATH` or `DSC_RESOURCE_PATH`.
+- **Custom / JSON-RPC 2.0 Manifests (DSC 3.4+)**: Export manifests directly with `wlr dsc manifest export --dir <path> --transport both` (or `--bundle`) to opt into the persistent newline-delimited JSON-RPC 2.0 server (`wlr dsc rpc`).
 
 ## Example DSC v3 Configuration (`redirector.dsc.yaml`)
 
@@ -64,8 +65,9 @@ resources:
 # List discovered resources
 dsc resource list 'Shmuelie.WinGetLocalRedirector/*'
 
-# Apply or test a configuration document
+# Apply, simulate (--what-if), or test a configuration document
 dsc config set -f redirector.dsc.yaml
+dsc config set --what-if -f redirector.dsc.yaml
 dsc config test -f redirector.dsc.yaml
 
 # Export existing config into reusable DSC YAML/JSON
@@ -75,8 +77,13 @@ dsc resource export -r Shmuelie.WinGetLocalRedirector/Package
 # Remove a package using _exist: false or delete
 dsc resource delete -r Shmuelie.WinGetLocalRedirector/Package --input '{"PackageIdentifier":"Contoso.MyApp"}'
 
-# Inspect a resource's Draft 2020-12 JSON Schema
+# Inspect a resource's compile-time Draft 2020-12 JSON Schema
 dsc resource schema -r Shmuelie.WinGetLocalRedirector/Package
+
+# Print or export manifests (including optional DSC 3.4+ JSON-RPC 2.0 transport)
+wlr dsc manifest list
+wlr dsc manifest print --resource package --transport both
+wlr dsc manifest export --dir .\manifests --transport both
 ```
 
 Every resource also supports an optional `ConfigPath` property (defaulting to `%APPDATA%\winget-local-redirector\appsettings.json`) for targeting non-default configuration files.

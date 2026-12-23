@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Shmuelie.Dsc.Hosting;
 using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Dsc;
 
@@ -116,10 +117,15 @@ public static class SourceCommandRunner
                 : Environment.ExpandEnvironmentVariables(configOverride.Trim());
             options = ConfigFileStore.Load(effectiveConfigPath).Options;
         }
-        catch (DscException ex)
+        catch (DscResourceInputException ex)
         {
             stderr.WriteLine(ex.Message);
-            return ex.ExitCode;
+            return DscHostExitCodes.InvalidInput;
+        }
+        catch (IOException ex)
+        {
+            stderr.WriteLine(ex.Message);
+            return DscHostExitCodes.Error;
         }
 
         string effectiveName = string.IsNullOrWhiteSpace(nameOverride) ? options.SourceIdentifier : nameOverride.Trim();

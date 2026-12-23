@@ -131,10 +131,16 @@ foreach ($arch in $archs) {
         Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $layoutDir $dll.Name) -Force
     }
 
-    & (Join-Path $PSScriptRoot 'Stage-DscManifests.ps1') `
-        -OutputDirectory $layoutDir `
-        -Version $Version `
-        -Executable 'wlr.exe'
+    $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+    $stageArgs = @{
+        OutputDirectory = $layoutDir
+        Version = $Version
+        Executable = 'wlr.exe'
+    }
+    if ($arch -eq $hostArch) {
+        $stageArgs['GeneratorExecutable'] = Join-Path $publishDir 'WingetRedirector.Server.exe'
+    }
+    & (Join-Path $PSScriptRoot 'Stage-DscManifests.ps1') @stageArgs
 
     Copy-Item -Path (Join-Path $assetsDir '*.png') -Destination (Join-Path $layoutDir 'Assets') -Force
 

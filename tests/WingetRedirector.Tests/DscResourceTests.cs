@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Shmuelie.Dsc.Hosting;
 using WingetRedirector.Core;
 using WingetRedirector.Core.Dsc;
 using Xunit;
@@ -53,7 +54,7 @@ public sealed class DscResourceTests : IDisposable
         (int testExit, string testOut, string testErr) = RunDsc(
             ["settings", "test", "--config", _configPath],
             """{"Port": 50444, "BuildsPerPackage": 12}""");
-        Assert.Equal(DscExitCodes.Success, testExit);
+        Assert.Equal(DscHostExitCodes.Success, testExit);
         Assert.Equal(string.Empty, testErr);
         string[] testLines = SplitLines(testOut);
         Assert.Equal(2, testLines.Length);
@@ -67,7 +68,7 @@ public sealed class DscResourceTests : IDisposable
         (int setExit, string setOut, string setErr) = RunDsc(
             ["settings", "set", "--config", _configPath],
             """{"Port": 50444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
-        Assert.Equal(DscExitCodes.Success, setExit);
+        Assert.Equal(DscHostExitCodes.Success, setExit);
         Assert.Equal(string.Empty, setErr);
         string[] setLines = SplitLines(setOut);
         Assert.Equal(2, setLines.Length);
@@ -87,7 +88,7 @@ public sealed class DscResourceTests : IDisposable
         (int set2Exit, string set2Out, _) = RunDsc(
             ["settings", "set", "--config", _configPath],
             """{"Port": 50444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
-        Assert.Equal(DscExitCodes.Success, set2Exit);
+        Assert.Equal(DscHostExitCodes.Success, set2Exit);
         Assert.Empty(JsonNode.Parse(SplitLines(set2Out)[1])!.AsArray());
     }
 
@@ -112,7 +113,7 @@ public sealed class DscResourceTests : IDisposable
             """;
 
         (int setExit, string setOut, string setErr) = RunDsc(["config", "set"], input);
-        Assert.Equal(DscExitCodes.Success, setExit);
+        Assert.Equal(DscHostExitCodes.Success, setExit);
         Assert.Equal(string.Empty, setErr);
         JsonObject setState = JsonNode.Parse(SplitLines(setOut)[0])!.AsObject();
         Assert.Equal(_configPath, setState["ConfigPath"]!.GetValue<string>());
@@ -121,7 +122,7 @@ public sealed class DscResourceTests : IDisposable
 
         // Export via --config omits ConfigPath for portability.
         (int expExit, string expOut, _) = RunDsc(["config", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, expExit);
+        Assert.Equal(DscHostExitCodes.Success, expExit);
         string[] expLines = SplitLines(expOut);
         Assert.Single(expLines);
         JsonObject exported = JsonNode.Parse(expLines[0])!.AsObject();
@@ -137,7 +138,7 @@ public sealed class DscResourceTests : IDisposable
         (int getMissingExit, string getMissingOut, _) = RunDsc(
             ["package", "get", "--config", _configPath],
             """{"PackageIdentifier": "Contoso.Tool"}""");
-        Assert.Equal(DscExitCodes.Success, getMissingExit);
+        Assert.Equal(DscHostExitCodes.Success, getMissingExit);
         JsonObject missingObj = JsonNode.Parse(getMissingOut)!.AsObject();
         Assert.False(missingObj["_exist"]!.GetValue<bool>());
         Assert.Equal("Contoso.Tool", missingObj["PackageIdentifier"]!.GetValue<string>());
@@ -155,7 +156,7 @@ public sealed class DscResourceTests : IDisposable
             }
             """;
         (int addExit, string addOut, string addErr) = RunDsc(["package", "set", "--config", _configPath], addJson);
-        Assert.Equal(DscExitCodes.Success, addExit);
+        Assert.Equal(DscHostExitCodes.Success, addExit);
         Assert.Equal(string.Empty, addErr);
         JsonArray addDiff = JsonNode.Parse(SplitLines(addOut)[1])!.AsArray();
         Assert.Contains("_exist", addDiff.Select(n => n!.GetValue<string>()));
@@ -164,7 +165,7 @@ public sealed class DscResourceTests : IDisposable
         (int updExit, string updOut, _) = RunDsc(
             ["package", "set", "--config", _configPath],
             """{"packageIdentifier": "contoso.tool", "BuildsCount": 8}""");
-        Assert.Equal(DscExitCodes.Success, updExit);
+        Assert.Equal(DscHostExitCodes.Success, updExit);
         string[] updLines = SplitLines(updOut);
         JsonObject updState = JsonNode.Parse(updLines[0])!.AsObject();
         Assert.Equal(8, updState["BuildsCount"]!.GetValue<int>());
@@ -175,20 +176,20 @@ public sealed class DscResourceTests : IDisposable
         (int testOkExit, string testOkOut, _) = RunDsc(
             ["package", "test", "--config", _configPath],
             """{"PackageIdentifier": "Contoso.Tool", "BuildsCount": 8, "TrustManifestHashes": true}""");
-        Assert.Equal(DscExitCodes.Success, testOkExit);
+        Assert.Equal(DscHostExitCodes.Success, testOkExit);
         Assert.True(JsonNode.Parse(SplitLines(testOkOut)[0])!["_inDesiredState"]!.GetValue<bool>());
         Assert.Empty(JsonNode.Parse(SplitLines(testOkOut)[1])!.AsArray());
 
         // Export returns 1 NDJSON line.
         (int expExit, string expOut, _) = RunDsc(["package", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, expExit);
+        Assert.Equal(DscHostExitCodes.Success, expExit);
         Assert.Single(SplitLines(expOut));
 
         // Remove via _exist: false.
         (int delExit, string delOut, _) = RunDsc(
             ["package", "set", "--config", _configPath],
             """{"PackageIdentifier": "Contoso.Tool", "_exist": false}""");
-        Assert.Equal(DscExitCodes.Success, delExit);
+        Assert.Equal(DscHostExitCodes.Success, delExit);
         Assert.False(JsonNode.Parse(SplitLines(delOut)[0])!["_exist"]!.GetValue<bool>());
         Assert.Equal(["_exist"], JsonNode.Parse(SplitLines(delOut)[1])!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
 
@@ -196,7 +197,7 @@ public sealed class DscResourceTests : IDisposable
         (int testAbsentExit, string testAbsentOut, _) = RunDsc(
             ["package", "test", "--config", _configPath],
             """{"PackageIdentifier": "Contoso.Tool", "_exist": false}""");
-        Assert.Equal(DscExitCodes.Success, testAbsentExit);
+        Assert.Equal(DscHostExitCodes.Success, testAbsentExit);
         Assert.True(JsonNode.Parse(SplitLines(testAbsentOut)[0])!["_inDesiredState"]!.GetValue<bool>());
     }
 
@@ -207,24 +208,24 @@ public sealed class DscResourceTests : IDisposable
         (int psAdd, _, string psAddErr) = RunDsc(
             ["pipeline-source", "set", "--config", _configPath],
             """{"Organization":"https://dev.azure.com/contoso/","Project":"Store","DefinitionId":500,"ManifestArtifactName":"manifests","ManifestRootPath":"/winget/","BuildsCount":3,"BuildTags":["release"],"BuildReasons":["PullRequest"],"BuildResults":["Succeeded","PartiallySucceeded"],"BuildNumberPattern":"release-*","BuildNumberRegex":"^release-\\d+$","RequiredStages":["Deploy"],"AllowStageWarnings":true}""");
-        Assert.Equal(DscExitCodes.Success, psAdd);
+        Assert.Equal(DscHostExitCodes.Success, psAdd);
         Assert.Equal(string.Empty, psAddErr);
 
         (int psUpd, string psUpdOut, _) = RunDsc(
             ["pipeline-source", "set", "--config", _configPath],
             """{"Organization":"https://dev.azure.com/contoso","Project":"store","DefinitionId":500,"ManifestArtifactName":"MANIFESTS","ManifestRootPath":"winget","BuildsCount":6,"BuildTags":["release"],"BuildReasons":["PullRequest"],"BuildResults":["Succeeded","PartiallySucceeded"],"BuildNumberPattern":"release-*","BuildNumberRegex":"^release-\\d+$","RequiredStages":["Deploy"],"AllowStageWarnings":true}""");
-        Assert.Equal(DscExitCodes.Success, psUpd);
+        Assert.Equal(DscHostExitCodes.Success, psUpd);
         Assert.Equal(["BuildsCount"], JsonNode.Parse(SplitLines(psUpdOut)[1])!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
 
         (int psExp, string psExpOut, _) = RunDsc(["pipeline-source", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, psExp);
+        Assert.Equal(DscHostExitCodes.Success, psExp);
         Assert.Single(SplitLines(psExpOut));
 
         // FeedPackage add with lowercase enum string + delete operation.
         (int fpAdd, string fpAddOut, string fpAddErr) = RunDsc(
             ["feed-package", "set", "--config", _configPath],
             """{"PackageIdentifier":"Contoso.Cli","Project":"Tools","Feed":"Tools-feed","FeedPackageName":"Contoso.Cli","Protocol":"nuget","VersionPattern":"2.*","ExcludeVersionPattern":"*-rc*","VersionFilterRegex":"^2\\.\\d+\\.\\d+$"}""");
-        Assert.Equal(DscExitCodes.Success, fpAdd);
+        Assert.Equal(DscHostExitCodes.Success, fpAdd);
         Assert.Equal(string.Empty, fpAddErr);
         JsonObject fpState = JsonNode.Parse(SplitLines(fpAddOut)[0])!.AsObject();
         Assert.Equal("NuGet", fpState["Protocol"]!.GetValue<string>());
@@ -235,11 +236,11 @@ public sealed class DscResourceTests : IDisposable
         (int fpDel, string fpDelOut, _) = RunDsc(
             ["feed-package", "delete", "--config", _configPath],
             """{"PackageIdentifier":"Contoso.Cli"}""");
-        Assert.Equal(DscExitCodes.Success, fpDel);
+        Assert.Equal(DscHostExitCodes.Success, fpDel);
         Assert.Equal(string.Empty, fpDelOut);
 
         (int fpExp, string fpExpOut, _) = RunDsc(["feed-package", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, fpExp);
+        Assert.Equal(DscHostExitCodes.Success, fpExp);
         Assert.Empty(SplitLines(fpExpOut));
 
         // FeedSource differentiates distinct protocols on the same feed.
@@ -249,11 +250,11 @@ public sealed class DscResourceTests : IDisposable
         (int fs2, _, _) = RunDsc(
             ["feed-source", "set", "--config", _configPath],
             """{"Feed":"Shared-feed","Protocol":"Npm","MaxPackages":20}""");
-        Assert.Equal(DscExitCodes.Success, fs1);
-        Assert.Equal(DscExitCodes.Success, fs2);
+        Assert.Equal(DscHostExitCodes.Success, fs1);
+        Assert.Equal(DscHostExitCodes.Success, fs2);
 
         (int fsExp, string fsExpOut, _) = RunDsc(["feed-source", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, fsExp);
+        Assert.Equal(DscHostExitCodes.Success, fsExp);
         string[] fsLines = SplitLines(fsExpOut);
         Assert.Equal(2, fsLines.Length);
         JsonObject nugetSource = fsLines
@@ -270,7 +271,7 @@ public sealed class DscResourceTests : IDisposable
         (int ghPkgSet, string ghPkgOut, string ghPkgErr) = RunDsc(
             ["github-package", "set", "--config", _configPath],
             """{"PackageIdentifier":"Contoso.GitHubApp","Repository":"contoso/app","TagPattern":"v*","ExcludeTagPattern":"*-nightly*","TagRegex":"^v\\d+\\.\\d+\\.\\d+$","ReleaseNamePattern":"Release *","TargetBranch":"main","Installers":[{"AssetPattern":"*.msix","InstallerType":"msix"}]}""");
-        Assert.Equal(DscExitCodes.Success, ghPkgSet);
+        Assert.Equal(DscHostExitCodes.Success, ghPkgSet);
         Assert.Equal(string.Empty, ghPkgErr);
         JsonObject ghPkgState = JsonNode.Parse(SplitLines(ghPkgOut)[0])!.AsObject();
         Assert.Equal("*-nightly*", ghPkgState["ExcludeTagPattern"]!.GetValue<string>());
@@ -281,7 +282,7 @@ public sealed class DscResourceTests : IDisposable
         (int ghSrcSet, string ghSrcOut, string ghSrcErr) = RunDsc(
             ["github-source", "set", "--config", _configPath],
             """{"Repository":"contoso/manifests","AllowedPackageIdentifiers":["Contoso.*"],"ExcludedPackageIdentifiers":["Contoso.Legacy*"],"TagPattern":"v*","ExcludeTagPattern":"*-preview*","TagRegex":"^v\\d+\\.\\d+\\.\\d+$","ReleaseNamePattern":"Release *","TargetBranch":"main"}""");
-        Assert.Equal(DscExitCodes.Success, ghSrcSet);
+        Assert.Equal(DscHostExitCodes.Success, ghSrcSet);
         Assert.Equal(string.Empty, ghSrcErr);
         JsonObject ghSrcState = JsonNode.Parse(SplitLines(ghSrcOut)[0])!.AsObject();
         Assert.Equal("Contoso.Legacy*", ghSrcState["ExcludedPackageIdentifiers"]![0]!.GetValue<string>());
@@ -291,7 +292,7 @@ public sealed class DscResourceTests : IDisposable
         Assert.Equal("main", ghSrcState["TargetBranch"]!.GetValue<string>());
 
         (int ghSrcExp, string ghSrcExpOut, _) = RunDsc(["github-source", "export", "--config", _configPath], null);
-        Assert.Equal(DscExitCodes.Success, ghSrcExp);
+        Assert.Equal(DscHostExitCodes.Success, ghSrcExp);
         Assert.Single(SplitLines(ghSrcExpOut));
     }
 
@@ -304,33 +305,100 @@ public sealed class DscResourceTests : IDisposable
         (int invalidPortExit, _, string invalidPortErr) = RunDsc(
             ["settings", "set", "--config", _configPath],
             """{"Port": 70000}""");
-        Assert.Equal(DscExitCodes.ValidationFailed, invalidPortExit);
+        Assert.Equal(DscHostExitCodes.InvalidInput, invalidPortExit);
         Assert.Contains("Port", invalidPortErr, StringComparison.OrdinalIgnoreCase);
 
         (int invalidOrgExit, _, _) = RunDsc(
             ["settings", "set", "--config", _configPath],
             """{"DefaultOrganization": "http://insecure.example/"}""");
-        Assert.Equal(DscExitCodes.ValidationFailed, invalidOrgExit);
+        Assert.Equal(DscHostExitCodes.InvalidInput, invalidOrgExit);
 
         (int unknownPropExit, _, string unknownPropErr) = RunDsc(
             ["settings", "set", "--config", _configPath],
             """{"NotARealProperty": true}""");
-        Assert.Equal(DscExitCodes.InvalidInput, unknownPropExit);
+        Assert.Equal(DscHostExitCodes.InvalidInput, unknownPropExit);
         Assert.Contains("Unknown property", unknownPropErr, StringComparison.OrdinalIgnoreCase);
 
         (int badJsonExit, _, _) = RunDsc(["settings", "set", "--config", _configPath], "{not-json");
-        Assert.Equal(DscExitCodes.InvalidInput, badJsonExit);
+        Assert.Equal(DscHostExitCodes.InvalidInput, badJsonExit);
+
+        (int unsupportedDeleteExit, _, _) = RunDsc(["settings", "delete", "--config", _configPath], "{}");
+        Assert.Equal(DscHostExitCodes.Unsupported, unsupportedDeleteExit);
 
         Assert.Equal(before, File.ReadAllText(_configPath));
     }
 
     [Fact]
-    public void AllResources_EmitValidDraft202012SchemasAndMatchPackagedManifests()
+    public void SetWithWhatIf_ComputesDiffAndValidatesWithoutModifyingDisk()
+    {
+        File.WriteAllText(_configPath, """{"Redirector":{"Port":50443}}""");
+        string before = File.ReadAllText(_configPath);
+
+        (int whatIfExit, string whatIfOut, string whatIfErr) = RunDsc(
+            ["settings", "set", "--what-if", "--config", _configPath],
+            """{"Port": 50445, "BuildsPerPackage": 9}""");
+        Assert.Equal(DscHostExitCodes.Success, whatIfExit);
+        Assert.Equal(string.Empty, whatIfErr);
+        string[] lines = SplitLines(whatIfOut);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(50445, JsonNode.Parse(lines[0])!["Port"]!.GetValue<int>());
+        Assert.Equal(["Port", "BuildsPerPackage"], JsonNode.Parse(lines[1])!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(before, File.ReadAllText(_configPath));
+
+        (int invalidWhatIfExit, _, _) = RunDsc(
+            ["settings", "set", "--what-if", "--config", _configPath],
+            """{"Port": 70000}""");
+        Assert.Equal(DscHostExitCodes.InvalidInput, invalidWhatIfExit);
+        Assert.Equal(before, File.ReadAllText(_configPath));
+    }
+
+    [Fact]
+    public void JsonRpcServer_HandlesInitializeGetSetWhatIfAndExportOverStdio()
+    {
+        string rpcInput = string.Join(
+            '\n',
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersions":[1]}}""",
+            """{"jsonrpc":"2.0","id":2,"method":"dsc_invoke","params":{"operation":"whatIf","resourceType":"Shmuelie.WinGetLocalRedirector/Settings","properties":{"Port":52444}}}""",
+            """{"jsonrpc":"2.0","id":3,"method":"dsc_invoke","params":{"operation":"set","resourceType":"Shmuelie.WinGetLocalRedirector/Settings","properties":{"Port":52443,"BuildsPerPackage":7}}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"dsc_invoke","params":{"operation":"get","resourceType":"Shmuelie.WinGetLocalRedirector/Settings","properties":{}}}""",
+            """{"jsonrpc":"2.0","id":5,"method":"dsc_invoke","params":{"operation":"export","resourceType":"Shmuelie.WinGetLocalRedirector/Settings"}}""",
+            """{"jsonrpc":"2.0","id":6,"method":"shutdown"}""",
+            """{"jsonrpc":"2.0","method":"exit"}""") + "\n";
+
+        (int exit, string stdout, string stderr) = RunDsc(["rpc", "--config", _configPath], rpcInput);
+        Assert.Equal(DscHostExitCodes.Success, exit);
+        Assert.Equal(string.Empty, stderr);
+
+        string[] responses = SplitLines(stdout);
+        Assert.Equal(6, responses.Length);
+
+        JsonObject initResp = JsonNode.Parse(responses[0])!.AsObject();
+        Assert.Equal(1, initResp["result"]!["protocolVersion"]!.GetValue<int>());
+
+        JsonObject whatIfResp = JsonNode.Parse(responses[1])!.AsObject();
+        Assert.Equal(52444, whatIfResp["result"]!["actualState"]!["Port"]!.GetValue<int>());
+        Assert.Equal(["Port"], whatIfResp["result"]!["diff"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+
+        JsonObject setResp = JsonNode.Parse(responses[2])!.AsObject();
+        Assert.Equal(52443, setResp["result"]!["actualState"]!["Port"]!.GetValue<int>());
+        Assert.Contains("Port", setResp["result"]!["diff"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Contains("BuildsPerPackage", setResp["result"]!["diff"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        JsonObject getResp = JsonNode.Parse(responses[3])!.AsObject();
+        Assert.Equal(52443, getResp["result"]!["Port"]!.GetValue<int>());
+        Assert.Equal(7, getResp["result"]!["BuildsPerPackage"]!.GetValue<int>());
+
+        JsonObject exportResp = JsonNode.Parse(responses[4])!.AsObject();
+        Assert.Single(exportResp["result"]!.AsArray());
+    }
+
+    [Fact]
+    public void AllResources_EmitValidDraft202012SchemasAndGeneratedManifests()
     {
         foreach (string resourceName in DscCommandRunner.ResourceNames)
         {
             (int exit, string stdout, string stderr) = RunDsc([resourceName, "schema"], null);
-            Assert.Equal(DscExitCodes.Success, exit);
+            Assert.Equal(DscHostExitCodes.Success, exit);
             Assert.Equal(string.Empty, stderr);
 
             JsonObject schema = JsonNode.Parse(stdout)!.AsObject();
@@ -352,29 +420,46 @@ public sealed class DscResourceTests : IDisposable
             {
                 Assert.True(props.ContainsKey("_exist"));
                 Assert.True(props["_exist"]!["default"]!.GetValue<bool>());
+                Assert.NotEmpty(schema["required"]!.AsArray());
             }
         }
 
-        string repoRoot = FindRepoRoot();
-        string dscManifestDir = Path.Combine(repoRoot, "packaging", "dsc");
-        string[] manifestFiles = Directory.GetFiles(dscManifestDir, "*.dsc.resource.json");
+        string exportDir = Path.Combine(_tempDir, "manifests-cli");
+        (int expExit, string expOut, string expErr) = RunDsc(
+            ["manifest", "export", "--dir", exportDir, "--executable", "wlr.exe", "--version", "0.6.0"],
+            null);
+        Assert.Equal(DscHostExitCodes.Success, expExit);
+        Assert.Equal(string.Empty, expErr);
+        Assert.Equal(DscCommandRunner.ResourceNames.Count, SplitLines(expOut).Length);
+
+        string[] manifestFiles = Directory.GetFiles(exportDir, "*.dsc.resource.json");
         Assert.Equal(DscCommandRunner.ResourceNames.Count, manifestFiles.Length);
 
         foreach (string manifestPath in manifestFiles)
         {
-            string stamped = File.ReadAllText(manifestPath)
-                .Replace("{{VERSION}}", "0.4.0", StringComparison.Ordinal)
-                .Replace("{{EXECUTABLE}}", "wlr.exe", StringComparison.Ordinal);
-            JsonObject manifest = JsonNode.Parse(stamped)!.AsObject();
+            JsonObject manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
             Assert.StartsWith("Shmuelie.WinGetLocalRedirector/", manifest["type"]!.GetValue<string>(), StringComparison.Ordinal);
-            Assert.Equal("0.4.0", manifest["version"]!.GetValue<string>());
+            Assert.Equal("0.6.0", manifest["version"]!.GetValue<string>());
             Assert.Equal("wlr.exe", manifest["get"]!["executable"]!.GetValue<string>());
+            Assert.Equal("dsc", manifest["get"]!["args"]![0]!.GetValue<string>());
             Assert.Equal("stdin", manifest["get"]!["input"]!.GetValue<string>());
             Assert.Equal("stateAndDiff", manifest["test"]!["return"]!.GetValue<string>());
             Assert.Equal("stateAndDiff", manifest["set"]!["return"]!.GetValue<string>());
             Assert.True(manifest["set"]!["implementsPretest"]!.GetValue<bool>());
+            Assert.Null(manifest["jsonrpc"]);
             Assert.NotNull(manifest["schema"]!["command"]);
+            Assert.Equal("dsc", manifest["schema"]!["command"]!["args"]![0]!.GetValue<string>());
         }
+
+        // Verify --transport both includes dsc-prefixed JSON-RPC 2.0 transport declaration.
+        (int printExit, string printOut, string printErr) = RunDsc(
+            ["manifest", "print", "--resource", "package", "--executable", "wlr.exe", "--version", "0.6.0", "--transport", "both"],
+            null);
+        Assert.Equal(DscHostExitCodes.Success, printExit);
+        Assert.Equal(string.Empty, printErr);
+        JsonObject bothManifest = JsonNode.Parse(printOut)!.AsObject();
+        Assert.Equal("wlr.exe", bothManifest["jsonrpc"]!["executable"]!.GetValue<string>());
+        Assert.Equal(["dsc", "rpc"], bothManifest["jsonrpc"]!["args"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
     }
 
     private (int ExitCode, string Stdout, string Stderr) RunDsc(string[] args, string? stdinJson)
@@ -388,20 +473,4 @@ public sealed class DscResourceTests : IDisposable
 
     private static string[] SplitLines(string text)
         => text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-    private static string FindRepoRoot()
-    {
-        DirectoryInfo? dir = new(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WingetLocalRedirector.slnx")))
-            {
-                return dir.FullName;
-            }
-
-            dir = dir.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate WingetLocalRedirector.slnx above test output directory.");
-    }
 }

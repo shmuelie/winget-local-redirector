@@ -1,45 +1,89 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
+using Shmuelie.Dsc.Hosting;
+using Shmuelie.Dsc.Json;
 using WingetRedirector.Core.Configuration;
 
 namespace WingetRedirector.Core.Dsc;
 
-public interface IDscResourceHandler
+internal abstract class RedirectorDscHandlerBase(string defaultConfigPath) : IDscResourceHandler
 {
-    string CliName { get; }
-    string ResourceType { get; }
-    bool SupportsDelete { get; }
+    protected const string ConfigDocumentSchemaUri = "https://aka.ms/dsc/schemas/v3/bundled/config/document.json";
 
-    JsonObject Get(string configPath, JsonObject rawInput, bool echoConfigPath);
-    (JsonObject State, List<string> Diff) Test(string configPath, JsonObject rawInput, bool echoConfigPath);
-    (JsonObject State, List<string> Diff) Set(string configPath, JsonObject rawInput, bool echoConfigPath);
-    void Delete(string configPath, JsonObject rawInput);
-    IReadOnlyList<JsonObject> Export(string configPath, JsonObject rawInput, bool echoConfigPath);
-    JsonObject GetSchema();
+    protected string DefaultConfigPath { get; } = defaultConfigPath;
+
+    public abstract string ResourceType { get; }
+    public abstract string CommandName { get; }
+    public abstract string Description { get; }
+    public abstract IReadOnlyList<string> Tags { get; }
+    public abstract DscResourceCapabilities Capabilities { get; }
+    public virtual bool ImplementsPretest => true;
+    public virtual bool HandlesExist => false;
+    public abstract string JsonSchemaText { get; }
+
+    public abstract Task<DscGetResponse> GetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken);
+    public abstract Task<DscTestResponse> TestAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken);
+    public abstract Task<DscSetResponse> SetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken);
+
+    public virtual Task DeleteAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+        => throw new DscResourceUnsupportedException($"Resource '{ResourceType}' does not support delete.");
+
+    public abstract Task<DscConfigurationDocument> ExportAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken);
+
+    protected DscConfigurationDocument BuildExportDocument(IReadOnlyList<JsonObject> instances)
+    {
+        List<DscConfigurationResource> resources = new(instances.Count);
+        for (int i = 0; i < instances.Count; i++)
+        {
+            resources.Add(new DscConfigurationResource
+            {
+                Name = $"{CommandName}-{i + 1}",
+                Type = ResourceType,
+                Properties = DscJsonHelpers.ToJsonElement(instances[i]),
+            });
+        }
+
+        return new DscConfigurationDocument
+        {
+            Schema = ConfigDocumentSchemaUri,
+            Resources = resources,
+        };
+    }
 }
 
-internal sealed class SettingsDscHandler : IDscResourceHandler
+internal sealed class SettingsDscHandler(string defaultConfigPath) : RedirectorDscHandlerBase(defaultConfigPath)
 {
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "WinGetLocalRedirector"];
+
     private static readonly HashSet<string> IgnoredKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "ConfigPath",
         "_inDesiredState",
     };
 
-    public string CliName => "settings";
-    public string ResourceType => "Shmuelie.WinGetLocalRedirector/Settings";
-    public bool SupportsDelete => false;
+    public override string CommandName => "settings";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/Settings";
+    public override string Description => "Manages top-level Redirector scalar settings in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
+    public override DscResourceCapabilities Capabilities =>
+        DscResourceCapabilities.Get | DscResourceCapabilities.Test | DscResourceCapabilities.Set | DscResourceCapabilities.WhatIf | DscResourceCapabilities.Export;
+    public override string JsonSchemaText => DscSettingsResource.JsonSchema;
 
-    public JsonObject Get(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscGetResponse> GetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         _ = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscSettingsResource);
         ConfigDocument doc = ConfigFileStore.Load(configPath);
-        return BuildState(doc.Options, echoConfigPath ? configPath : null);
+        JsonObject state = BuildState(doc.Options, echoConfigPath ? configPath : null);
+        return Task.FromResult(new DscGetResponse { ActualState = DscJsonHelpers.ToJsonElement(state) });
     }
 
-    public (JsonObject State, List<string> Diff) Test(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscTestResponse> TestAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscSettingsResource);
         DscSettingsResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscSettingsResource);
         JsonObject desiredNorm = DscJsonHelpers.SerializeToObject(desired, DscJsonContext.Default.DscSettingsResource);
@@ -49,27 +93,38 @@ internal sealed class SettingsDscHandler : IDscResourceHandler
 
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
         List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actual, specifiedKeys, IgnoredKeys);
-        actual["_inDesiredState"] = diff.Count == 0;
-        return (actual, diff);
+        bool inDesiredState = diff.Count == 0;
+        actual["_inDesiredState"] = inDesiredState;
+
+        return Task.FromResult(new DscTestResponse
+        {
+            DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+            ActualState = DscJsonHelpers.ToJsonElement(actual),
+            InDesiredState = inDesiredState,
+            DifferingProperties = diff,
+        });
     }
 
-    public (JsonObject State, List<string> Diff) Set(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscSetResponse> SetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscSettingsResource);
         DscSettingsResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscSettingsResource);
         JsonObject desiredNorm = DscJsonHelpers.SerializeToObject(desired, DscJsonContext.Default.DscSettingsResource);
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
+        bool whatIf = context.ExecutionType == DscExecutionKind.WhatIf;
 
-        return ConfigFileStore.Mutate(configPath, doc =>
+        (JsonObject before, JsonObject after, List<string> diff) = ConfigFileStore.Mutate(configPath, doc =>
         {
             JsonObject actualBefore = BuildState(doc.Options, echoConfigPath ? configPath : null);
-            List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, IgnoredKeys);
-            if (diff.Count == 0)
+            List<string> changed = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, IgnoredKeys);
+            if (changed.Count == 0)
             {
-                return (false, (actualBefore, diff));
+                return (false, (actualBefore, actualBefore, changed));
             }
 
-            foreach (string key in diff)
+            foreach (string key in changed)
             {
                 desiredNorm.TryGetPropertyValue(key, out JsonNode? newVal);
                 DscJsonHelpers.SetOrRemoveCaseInsensitive(doc.RedirectorNode, key, newVal);
@@ -77,21 +132,34 @@ internal sealed class SettingsDscHandler : IDscResourceHandler
 
             RedirectorOptions updated = ConfigFileStore.DeserializeOptions(doc.RedirectorNode, configPath);
             JsonObject actualAfter = BuildState(updated, echoConfigPath ? configPath : null);
-            return (true, (actualAfter, diff));
+            return (true, (actualBefore, actualAfter, changed));
+        }, whatIf);
+
+        return Task.FromResult(new DscSetResponse
+        {
+            BeforeState = DscJsonHelpers.ToJsonElement(before),
+            AfterState = DscJsonHelpers.ToJsonElement(after),
+            ChangedProperties = diff,
         });
     }
 
-    public void Delete(string configPath, JsonObject rawInput)
-        => throw new DscException(DscExitCodes.InvalidInput, $"Resource '{ResourceType}' does not support delete.");
-
-    public IReadOnlyList<JsonObject> Export(string configPath, JsonObject rawInput, bool echoConfigPath)
-        => [Get(configPath, rawInput, echoConfigPath)];
-
-    public JsonObject GetSchema()
-        => DscSchemaGenerator.GenerateSchema(
-            DscJsonContext.Default.DscSettingsResource,
-            "WinGet Local Redirector Settings",
-            "Manages top-level Redirector scalar settings in appsettings.json without modifying package or source lists.");
+    public override async Task<DscConfigurationDocument> ExportAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        DscGetResponse state = await GetAsync(properties, context, cancellationToken).ConfigureAwait(false);
+        return new DscConfigurationDocument
+        {
+            Schema = ConfigDocumentSchemaUri,
+            Resources =
+            [
+                new DscConfigurationResource
+                {
+                    Name = $"{CommandName}-1",
+                    Type = ResourceType,
+                    Properties = state.ActualState,
+                },
+            ],
+        };
+    }
 
     private static JsonObject BuildState(RedirectorOptions options, string? configPath)
     {
@@ -113,27 +181,38 @@ internal sealed class SettingsDscHandler : IDscResourceHandler
     }
 }
 
-internal sealed class ConfigDscHandler : IDscResourceHandler
+internal sealed class ConfigDscHandler(string defaultConfigPath) : RedirectorDscHandlerBase(defaultConfigPath)
 {
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "WinGetLocalRedirector"];
+
     private static readonly HashSet<string> IgnoredKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "ConfigPath",
         "_inDesiredState",
     };
 
-    public string CliName => "config";
-    public string ResourceType => "Shmuelie.WinGetLocalRedirector/Config";
-    public bool SupportsDelete => false;
+    public override string CommandName => "config";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/Config";
+    public override string Description => "Manages the complete Redirector configuration section in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
+    public override DscResourceCapabilities Capabilities =>
+        DscResourceCapabilities.Get | DscResourceCapabilities.Test | DscResourceCapabilities.Set | DscResourceCapabilities.WhatIf | DscResourceCapabilities.Export;
+    public override string JsonSchemaText => DscConfigResource.JsonSchema;
 
-    public JsonObject Get(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscGetResponse> GetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         _ = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscConfigResource);
         ConfigDocument doc = ConfigFileStore.Load(configPath);
-        return BuildState(doc.Options, echoConfigPath ? configPath : null);
+        JsonObject state = BuildState(doc.Options, echoConfigPath ? configPath : null);
+        return Task.FromResult(new DscGetResponse { ActualState = DscJsonHelpers.ToJsonElement(state) });
     }
 
-    public (JsonObject State, List<string> Diff) Test(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscTestResponse> TestAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscConfigResource);
         DscConfigResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscConfigResource);
         JsonObject desiredNorm = DscJsonHelpers.SerializeToObject(desired, DscJsonContext.Default.DscConfigResource);
@@ -143,27 +222,38 @@ internal sealed class ConfigDscHandler : IDscResourceHandler
 
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
         List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actual, specifiedKeys, IgnoredKeys);
-        actual["_inDesiredState"] = diff.Count == 0;
-        return (actual, diff);
+        bool inDesiredState = diff.Count == 0;
+        actual["_inDesiredState"] = inDesiredState;
+
+        return Task.FromResult(new DscTestResponse
+        {
+            DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+            ActualState = DscJsonHelpers.ToJsonElement(actual),
+            InDesiredState = inDesiredState,
+            DifferingProperties = diff,
+        });
     }
 
-    public (JsonObject State, List<string> Diff) Set(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscSetResponse> SetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscConfigResource);
         DscConfigResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscConfigResource);
         JsonObject desiredNorm = DscJsonHelpers.SerializeToObject(desired, DscJsonContext.Default.DscConfigResource);
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
+        bool whatIf = context.ExecutionType == DscExecutionKind.WhatIf;
 
-        return ConfigFileStore.Mutate(configPath, doc =>
+        (JsonObject before, JsonObject after, List<string> diff) = ConfigFileStore.Mutate(configPath, doc =>
         {
             JsonObject actualBefore = BuildState(doc.Options, echoConfigPath ? configPath : null);
-            List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, IgnoredKeys);
-            if (diff.Count == 0)
+            List<string> changed = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, IgnoredKeys);
+            if (changed.Count == 0)
             {
-                return (false, (actualBefore, diff));
+                return (false, (actualBefore, actualBefore, changed));
             }
 
-            foreach (string key in diff)
+            foreach (string key in changed)
             {
                 desiredNorm.TryGetPropertyValue(key, out JsonNode? newVal);
                 DscJsonHelpers.SetOrRemoveCaseInsensitive(doc.RedirectorNode, key, newVal);
@@ -171,21 +261,34 @@ internal sealed class ConfigDscHandler : IDscResourceHandler
 
             RedirectorOptions updated = ConfigFileStore.DeserializeOptions(doc.RedirectorNode, configPath);
             JsonObject actualAfter = BuildState(updated, echoConfigPath ? configPath : null);
-            return (true, (actualAfter, diff));
+            return (true, (actualBefore, actualAfter, changed));
+        }, whatIf);
+
+        return Task.FromResult(new DscSetResponse
+        {
+            BeforeState = DscJsonHelpers.ToJsonElement(before),
+            AfterState = DscJsonHelpers.ToJsonElement(after),
+            ChangedProperties = diff,
         });
     }
 
-    public void Delete(string configPath, JsonObject rawInput)
-        => throw new DscException(DscExitCodes.InvalidInput, $"Resource '{ResourceType}' does not support delete.");
-
-    public IReadOnlyList<JsonObject> Export(string configPath, JsonObject rawInput, bool echoConfigPath)
-        => [Get(configPath, rawInput, echoConfigPath)];
-
-    public JsonObject GetSchema()
-        => DscSchemaGenerator.GenerateSchema(
-            DscJsonContext.Default.DscConfigResource,
-            "WinGet Local Redirector Configuration",
-            "Manages the complete Redirector configuration section in appsettings.json.");
+    public override async Task<DscConfigurationDocument> ExportAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        DscGetResponse state = await GetAsync(properties, context, cancellationToken).ConfigureAwait(false);
+        return new DscConfigurationDocument
+        {
+            Schema = ConfigDocumentSchemaUri,
+            Resources =
+            [
+                new DscConfigurationResource
+                {
+                    Name = $"{CommandName}-1",
+                    Type = ResourceType,
+                    Properties = state.ActualState,
+                },
+            ],
+        };
+    }
 
     private static JsonObject BuildState(RedirectorOptions options, string? configPath)
     {
@@ -213,8 +316,8 @@ internal sealed class ConfigDscHandler : IDscResourceHandler
     }
 }
 
-internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
-    where TDsc : class
+internal abstract class ListItemDscHandler<TDsc, TItem>(string defaultConfigPath) : RedirectorDscHandlerBase(defaultConfigPath)
+    where TDsc : class, IDscJsonSchemaProvider
     where TItem : class
 {
     private static readonly HashSet<string> MetaKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -224,17 +327,15 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
         "_inDesiredState",
     };
 
-    public abstract string CliName { get; }
-    public abstract string ResourceType { get; }
-    public bool SupportsDelete => true;
+    public override DscResourceCapabilities Capabilities =>
+        DscResourceCapabilities.Get | DscResourceCapabilities.Test | DscResourceCapabilities.Set | DscResourceCapabilities.WhatIf | DscResourceCapabilities.Delete | DscResourceCapabilities.Export;
+    public override bool HandlesExist => true;
+    public override string JsonSchemaText => TDsc.JsonSchema;
 
     protected abstract string ArrayPropertyName { get; }
     protected abstract JsonTypeInfo<TDsc> DscTypeInfo { get; }
     protected abstract JsonTypeInfo<TItem> ItemTypeInfo { get; }
-    protected abstract IReadOnlyList<string> RequiredKeyProperties { get; }
     protected abstract IReadOnlySet<string> IdentityKeyProperties { get; }
-    protected abstract string SchemaTitle { get; }
-    protected abstract string SchemaDescription { get; }
 
     protected abstract List<TItem> GetList(RedirectorOptions options);
     protected abstract void ValidateKey(TDsc input);
@@ -242,21 +343,26 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
     protected abstract bool? GetDesiredExist(TDsc input);
     protected abstract JsonObject BuildAbsentState(TDsc input, string? configPath);
 
-    public JsonObject Get(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscGetResponse> GetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscTypeInfo);
         TDsc query = DscJsonHelpers.DeserializeOrThrow(canonical, DscTypeInfo);
         ValidateKey(query);
 
         ConfigDocument doc = ConfigFileStore.Load(configPath);
         TItem? existing = FindItem(GetList(doc.Options), query);
-        return existing is null
+        JsonObject state = existing is null
             ? BuildAbsentState(query, echoConfigPath ? configPath : null)
             : BuildPresentState(existing, echoConfigPath ? configPath : null);
+        return Task.FromResult(new DscGetResponse { ActualState = DscJsonHelpers.ToJsonElement(state) });
     }
 
-    public (JsonObject State, List<string> Diff) Test(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscTestResponse> TestAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscTypeInfo);
         TDsc desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscTypeInfo);
         ValidateKey(desired);
@@ -265,6 +371,7 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
         ConfigDocument doc = ConfigFileStore.Load(configPath);
         TItem? existing = FindItem(GetList(doc.Options), desired);
         string? echoedPath = echoConfigPath ? configPath : null;
+        JsonObject desiredNorm = NormalizeDesiredForCompare(canonical, desired);
 
         if (!wantExist)
         {
@@ -272,12 +379,24 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
             {
                 JsonObject absent = BuildAbsentState(desired, echoedPath);
                 absent["_inDesiredState"] = true;
-                return (absent, []);
+                return Task.FromResult(new DscTestResponse
+                {
+                    DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+                    ActualState = DscJsonHelpers.ToJsonElement(absent),
+                    InDesiredState = true,
+                    DifferingProperties = [],
+                });
             }
 
             JsonObject present = BuildPresentState(existing, echoedPath);
             present["_inDesiredState"] = false;
-            return (present, ["_exist"]);
+            return Task.FromResult(new DscTestResponse
+            {
+                DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+                ActualState = DscJsonHelpers.ToJsonElement(present),
+                InDesiredState = false,
+                DifferingProperties = ["_exist"],
+            });
         }
 
         if (existing is null)
@@ -293,19 +412,34 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
                 }
             }
 
-            return (absent, missingDiff);
+            return Task.FromResult(new DscTestResponse
+            {
+                DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+                ActualState = DscJsonHelpers.ToJsonElement(absent),
+                InDesiredState = false,
+                DifferingProperties = missingDiff,
+            });
         }
 
         JsonObject actual = BuildPresentState(existing, echoedPath);
-        JsonObject desiredNorm = NormalizeDesiredForCompare(canonical, desired);
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
         List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actual, specifiedKeys, BuildIgnoredKeysForMatchedItem());
-        actual["_inDesiredState"] = diff.Count == 0;
-        return (actual, diff);
+        bool inDesiredState = diff.Count == 0;
+        actual["_inDesiredState"] = inDesiredState;
+
+        return Task.FromResult(new DscTestResponse
+        {
+            DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+            ActualState = DscJsonHelpers.ToJsonElement(actual),
+            InDesiredState = inDesiredState,
+            DifferingProperties = diff,
+        });
     }
 
-    public (JsonObject State, List<string> Diff) Set(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscSetResponse> SetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscTypeInfo);
         TDsc desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscTypeInfo);
         ValidateKey(desired);
@@ -313,8 +447,9 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
         bool wantExist = GetDesiredExist(desired) ?? true;
         var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
         string? echoedPath = echoConfigPath ? configPath : null;
+        bool whatIf = context.ExecutionType == DscExecutionKind.WhatIf;
 
-        return ConfigFileStore.Mutate(configPath, doc =>
+        (JsonObject before, JsonObject after, List<string> diff) = ConfigFileStore.Mutate(configPath, doc =>
         {
             List<TItem> list = GetList(doc.Options);
             int idx = FindIndex(list, desired);
@@ -323,16 +458,19 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
             {
                 if (idx < 0)
                 {
-                    return (false, (BuildAbsentState(desired, echoedPath), new List<string>()));
+                    JsonObject absent = BuildAbsentState(desired, echoedPath);
+                    return (false, (absent, absent, new List<string>()));
                 }
 
+                JsonObject presentBefore = BuildPresentState(list[idx], echoedPath);
                 list.RemoveAt(idx);
                 WriteListToNode(doc.RedirectorNode, list);
-                return (true, (BuildAbsentState(desired, echoedPath), new List<string> { "_exist" }));
+                return (true, (presentBefore, BuildAbsentState(desired, echoedPath), new List<string> { "_exist" }));
             }
 
             if (idx < 0)
             {
+                JsonObject absentBefore = BuildAbsentState(desired, echoedPath);
                 JsonObject newItemObj = StripMetaKeys(canonical);
                 TItem newItem = DscJsonHelpers.DeserializeOrThrow(newItemObj, ItemTypeInfo);
                 list.Add(newItem);
@@ -347,20 +485,20 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
                     }
                 }
 
-                return (true, (BuildPresentState(newItem, echoedPath), addedDiff));
+                return (true, (absentBefore, BuildPresentState(newItem, echoedPath), addedDiff));
             }
 
             TItem existing = list[idx];
             JsonObject actualBefore = BuildPresentState(existing, echoedPath);
             JsonObject desiredNorm = NormalizeDesiredForCompare(canonical, desired);
-            List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, BuildIgnoredKeysForMatchedItem());
-            if (diff.Count == 0)
+            List<string> changed = DscJsonHelpers.ComputeDiff(desiredNorm, actualBefore, specifiedKeys, BuildIgnoredKeysForMatchedItem());
+            if (changed.Count == 0)
             {
-                return (false, (actualBefore, diff));
+                return (false, (actualBefore, actualBefore, changed));
             }
 
             JsonObject mergedObj = DscJsonHelpers.SerializeToObject(existing, ItemTypeInfo);
-            foreach (string key in diff)
+            foreach (string key in changed)
             {
                 desiredNorm.TryGetPropertyValue(key, out JsonNode? newVal);
                 DscJsonHelpers.SetOrRemoveCaseInsensitive(mergedObj, key, newVal);
@@ -369,12 +507,21 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
             TItem updatedItem = DscJsonHelpers.DeserializeOrThrow(mergedObj, ItemTypeInfo);
             list[idx] = updatedItem;
             WriteListToNode(doc.RedirectorNode, list);
-            return (true, (BuildPresentState(updatedItem, echoedPath), diff));
+            return (true, (actualBefore, BuildPresentState(updatedItem, echoedPath), changed));
+        }, whatIf);
+
+        return Task.FromResult(new DscSetResponse
+        {
+            BeforeState = DscJsonHelpers.ToJsonElement(before),
+            AfterState = DscJsonHelpers.ToJsonElement(after),
+            ChangedProperties = diff,
         });
     }
 
-    public void Delete(string configPath, JsonObject rawInput)
+    public override Task DeleteAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, _) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscTypeInfo);
         TDsc target = DscJsonHelpers.DeserializeOrThrow(canonical, DscTypeInfo);
         ValidateKey(target);
@@ -392,10 +539,14 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
             WriteListToNode(doc.RedirectorNode, list);
             return (true, true);
         });
+
+        return Task.CompletedTask;
     }
 
-    public IReadOnlyList<JsonObject> Export(string configPath, JsonObject rawInput, bool echoConfigPath)
+    public override Task<DscConfigurationDocument> ExportAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
     {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        (string configPath, bool echoConfigPath) = DscJsonHelpers.ResolveConfigPath(rawInput, DefaultConfigPath);
         if (rawInput.Count > 0)
         {
             _ = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscTypeInfo);
@@ -403,17 +554,11 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
 
         ConfigDocument doc = ConfigFileStore.Load(configPath);
         string? echoedPath = echoConfigPath ? configPath : null;
-        return GetList(doc.Options)
+        List<JsonObject> instances = GetList(doc.Options)
             .Select(item => BuildPresentState(item, echoedPath))
             .ToList();
+        return Task.FromResult(BuildExportDocument(instances));
     }
-
-    public JsonObject GetSchema()
-        => DscSchemaGenerator.GenerateSchema(
-            DscTypeInfo,
-            SchemaTitle,
-            SchemaDescription,
-            RequiredKeyProperties);
 
     private HashSet<string> BuildIgnoredKeysForMatchedItem()
     {
@@ -504,17 +649,18 @@ internal abstract class ListItemDscHandler<TDsc, TItem> : IDscResourceHandler
     }
 }
 
-internal sealed class PackageDscHandler : ListItemDscHandler<DscPackageResource, PackageMappingConfig>
+internal sealed class PackageDscHandler(string defaultConfigPath) : ListItemDscHandler<DscPackageResource, PackageMappingConfig>(defaultConfigPath)
 {
-    public override string CliName => "package";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "AzureDevOps", "WinGetLocalRedirector"];
+
+    public override string CommandName => "package";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/Package";
+    public override string Description => "Manages an Azure Pipelines package mapping in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.Packages);
     protected override JsonTypeInfo<DscPackageResource> DscTypeInfo => DscJsonContext.Default.DscPackageResource;
     protected override JsonTypeInfo<PackageMappingConfig> ItemTypeInfo => DscJsonContext.Default.PackageMappingConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["PackageIdentifier"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PackageIdentifier" };
-    protected override string SchemaTitle => "WinGet Local Redirector Package";
-    protected override string SchemaDescription => "Manages an individual Azure Pipelines package mapping in Redirector.Packages.";
 
     protected override List<PackageMappingConfig> GetList(RedirectorOptions options) => options.Packages;
     protected override bool? GetDesiredExist(DscPackageResource input) => input.Exist;
@@ -523,7 +669,7 @@ internal sealed class PackageDscHandler : ListItemDscHandler<DscPackageResource,
     {
         if (string.IsNullOrWhiteSpace(input.PackageIdentifier))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'PackageIdentifier' is required.");
+            throw new DscResourceInputException("Property 'PackageIdentifier' is required.");
         }
     }
 
@@ -544,14 +690,17 @@ internal sealed class PackageDscHandler : ListItemDscHandler<DscPackageResource,
     }
 }
 
-internal sealed class PipelineSourceDscHandler : ListItemDscHandler<DscPipelineSourceResource, PipelineSourceConfig>
+internal sealed class PipelineSourceDscHandler(string defaultConfigPath) : ListItemDscHandler<DscPipelineSourceResource, PipelineSourceConfig>(defaultConfigPath)
 {
-    public override string CliName => "pipeline-source";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "AzureDevOps", "WinGetLocalRedirector"];
+
+    public override string CommandName => "pipeline-source";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/PipelineSource";
+    public override string Description => "Manages an Azure Pipelines manifest auto-discovery source in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.PipelineSources);
     protected override JsonTypeInfo<DscPipelineSourceResource> DscTypeInfo => DscJsonContext.Default.DscPipelineSourceResource;
     protected override JsonTypeInfo<PipelineSourceConfig> ItemTypeInfo => DscJsonContext.Default.PipelineSourceConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["Project", "DefinitionId", "ManifestArtifactName"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Organization",
@@ -561,8 +710,6 @@ internal sealed class PipelineSourceDscHandler : ListItemDscHandler<DscPipelineS
         "ManifestRootPath",
         "Branch",
     };
-    protected override string SchemaTitle => "WinGet Local Redirector Pipeline Source";
-    protected override string SchemaDescription => "Manages an individual Azure Pipelines manifest auto-discovery source in Redirector.PipelineSources.";
 
     protected override List<PipelineSourceConfig> GetList(RedirectorOptions options) => options.PipelineSources;
     protected override bool? GetDesiredExist(DscPipelineSourceResource input) => input.Exist;
@@ -571,17 +718,17 @@ internal sealed class PipelineSourceDscHandler : ListItemDscHandler<DscPipelineS
     {
         if (string.IsNullOrWhiteSpace(input.Project))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'Project' is required.");
+            throw new DscResourceInputException("Property 'Project' is required.");
         }
 
         if (input.DefinitionId <= 0)
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'DefinitionId' must be greater than 0.");
+            throw new DscResourceInputException("Property 'DefinitionId' must be greater than 0.");
         }
 
         if (string.IsNullOrWhiteSpace(input.ManifestArtifactName))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'ManifestArtifactName' is required.");
+            throw new DscResourceInputException("Property 'ManifestArtifactName' is required.");
         }
     }
 
@@ -627,17 +774,18 @@ internal sealed class PipelineSourceDscHandler : ListItemDscHandler<DscPipelineS
     }
 }
 
-internal sealed class FeedPackageDscHandler : ListItemDscHandler<DscFeedPackageResource, FeedPackageConfig>
+internal sealed class FeedPackageDscHandler(string defaultConfigPath) : ListItemDscHandler<DscFeedPackageResource, FeedPackageConfig>(defaultConfigPath)
 {
-    public override string CliName => "feed-package";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "AzureDevOps", "WinGetLocalRedirector"];
+
+    public override string CommandName => "feed-package";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/FeedPackage";
+    public override string Description => "Manages an Azure Artifacts feed package mapping in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.FeedPackages);
     protected override JsonTypeInfo<DscFeedPackageResource> DscTypeInfo => DscJsonContext.Default.DscFeedPackageResource;
     protected override JsonTypeInfo<FeedPackageConfig> ItemTypeInfo => DscJsonContext.Default.FeedPackageConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["PackageIdentifier"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PackageIdentifier" };
-    protected override string SchemaTitle => "WinGet Local Redirector Feed Package";
-    protected override string SchemaDescription => "Manages an individual Azure Artifacts feed package mapping in Redirector.FeedPackages.";
 
     protected override List<FeedPackageConfig> GetList(RedirectorOptions options) => options.FeedPackages;
     protected override bool? GetDesiredExist(DscFeedPackageResource input) => input.Exist;
@@ -646,7 +794,7 @@ internal sealed class FeedPackageDscHandler : ListItemDscHandler<DscFeedPackageR
     {
         if (string.IsNullOrWhiteSpace(input.PackageIdentifier))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'PackageIdentifier' is required.");
+            throw new DscResourceInputException("Property 'PackageIdentifier' is required.");
         }
     }
 
@@ -667,14 +815,17 @@ internal sealed class FeedPackageDscHandler : ListItemDscHandler<DscFeedPackageR
     }
 }
 
-internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceResource, FeedSourceConfig>
+internal sealed class FeedSourceDscHandler(string defaultConfigPath) : ListItemDscHandler<DscFeedSourceResource, FeedSourceConfig>(defaultConfigPath)
 {
-    public override string CliName => "feed-source";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "AzureDevOps", "WinGetLocalRedirector"];
+
+    public override string CommandName => "feed-source";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/FeedSource";
+    public override string Description => "Manages an Azure Artifacts feed auto-discovery source in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.FeedSources);
     protected override JsonTypeInfo<DscFeedSourceResource> DscTypeInfo => DscJsonContext.Default.DscFeedSourceResource;
     protected override JsonTypeInfo<FeedSourceConfig> ItemTypeInfo => DscJsonContext.Default.FeedSourceConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["Feed"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Organization",
@@ -687,8 +838,6 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
         "ExcludeVersionPattern",
         "VersionFilterRegex",
     };
-    protected override string SchemaTitle => "WinGet Local Redirector Feed Source";
-    protected override string SchemaDescription => "Manages an individual Azure Artifacts feed auto-discovery source in Redirector.FeedSources.";
 
     protected override List<FeedSourceConfig> GetList(RedirectorOptions options) => options.FeedSources;
     protected override bool? GetDesiredExist(DscFeedSourceResource input) => input.Exist;
@@ -697,7 +846,7 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
     {
         if (string.IsNullOrWhiteSpace(input.Feed))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'Feed' is required.");
+            throw new DscResourceInputException("Property 'Feed' is required.");
         }
     }
 
@@ -766,17 +915,18 @@ internal sealed class FeedSourceDscHandler : ListItemDscHandler<DscFeedSourceRes
     }
 }
 
-internal sealed class GitHubPackageDscHandler : ListItemDscHandler<DscGitHubPackageResource, GitHubPackageConfig>
+internal sealed class GitHubPackageDscHandler(string defaultConfigPath) : ListItemDscHandler<DscGitHubPackageResource, GitHubPackageConfig>(defaultConfigPath)
 {
-    public override string CliName => "github-package";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "GitHub", "WinGetLocalRedirector"];
+
+    public override string CommandName => "github-package";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/GitHubPackage";
+    public override string Description => "Manages a GitHub Releases package mapping in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.GitHubPackages);
     protected override JsonTypeInfo<DscGitHubPackageResource> DscTypeInfo => DscJsonContext.Default.DscGitHubPackageResource;
     protected override JsonTypeInfo<GitHubPackageConfig> ItemTypeInfo => DscJsonContext.Default.GitHubPackageConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["PackageIdentifier"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PackageIdentifier" };
-    protected override string SchemaTitle => "WinGet Local Redirector GitHub Package";
-    protected override string SchemaDescription => "Manages an individual GitHub Releases package mapping in Redirector.GitHubPackages.";
 
     protected override List<GitHubPackageConfig> GetList(RedirectorOptions options) => options.GitHubPackages;
     protected override bool? GetDesiredExist(DscGitHubPackageResource input) => input.Exist;
@@ -785,7 +935,7 @@ internal sealed class GitHubPackageDscHandler : ListItemDscHandler<DscGitHubPack
     {
         if (string.IsNullOrWhiteSpace(input.PackageIdentifier))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'PackageIdentifier' is required.");
+            throw new DscResourceInputException("Property 'PackageIdentifier' is required.");
         }
     }
 
@@ -806,14 +956,17 @@ internal sealed class GitHubPackageDscHandler : ListItemDscHandler<DscGitHubPack
     }
 }
 
-internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourceResource, GitHubSourceConfig>
+internal sealed class GitHubSourceDscHandler(string defaultConfigPath) : ListItemDscHandler<DscGitHubSourceResource, GitHubSourceConfig>(defaultConfigPath)
 {
-    public override string CliName => "github-source";
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "GitHub", "WinGetLocalRedirector"];
+
+    public override string CommandName => "github-source";
     public override string ResourceType => "Shmuelie.WinGetLocalRedirector/GitHubSource";
+    public override string Description => "Manages a GitHub Releases auto-discovery source in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
     protected override string ArrayPropertyName => nameof(RedirectorOptions.GitHubSources);
     protected override JsonTypeInfo<DscGitHubSourceResource> DscTypeInfo => DscJsonContext.Default.DscGitHubSourceResource;
     protected override JsonTypeInfo<GitHubSourceConfig> ItemTypeInfo => DscJsonContext.Default.GitHubSourceConfig;
-    protected override IReadOnlyList<string> RequiredKeyProperties => ["Repository"];
     protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Repository",
@@ -824,8 +977,6 @@ internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourc
         "ReleaseNamePattern",
         "TargetBranch",
     };
-    protected override string SchemaTitle => "WinGet Local Redirector GitHub Source";
-    protected override string SchemaDescription => "Manages an individual GitHub Releases auto-discovery source in Redirector.GitHubSources.";
 
     protected override List<GitHubSourceConfig> GetList(RedirectorOptions options) => options.GitHubSources;
     protected override bool? GetDesiredExist(DscGitHubSourceResource input) => input.Exist;
@@ -834,7 +985,7 @@ internal sealed class GitHubSourceDscHandler : ListItemDscHandler<DscGitHubSourc
     {
         if (!RedirectorOptionsValidator.IsValidGitHubRepository(input.Repository))
         {
-            throw new DscException(DscExitCodes.InvalidInput, "Property 'Repository' is required in 'owner/repo' format.");
+            throw new DscResourceInputException("Property 'Repository' is required in 'owner/repo' format.");
         }
     }
 
