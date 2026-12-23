@@ -21,6 +21,7 @@ public sealed class CompositeInstallerInspector
             new MsixMetadataInspector(),
             new MsiMetadataInspector(logger),
             new PeMetadataInspector(logger),
+            new FontMetadataInspector(),
         ];
 
         _inspectors =

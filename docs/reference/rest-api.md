@@ -1,6 +1,8 @@
 # REST API Endpoints
 
-WinGet Local Redirector implements the **WinGet REST Source `1.10.0`** contract (also advertising `1.4.0` and `1.6.0`) over loopback HTTPS with PascalCase JSON serialization.
+WinGet Local Redirector implements the **WinGet REST Source `1.28.0`** contract (also advertising `1.4.0`, `1.6.0`, `1.10.0`, and `1.12.0`) over loopback HTTPS with PascalCase JSON serialization.
+
+When a client sends the standard WinGet `Version` contract header to `GET /packageManifests/{packageIdentifier}`, responses automatically stay backwards-compatible with older clients (for example, omitting `1.28.0` `DesiredStateConfiguration` metadata for `< 1.28.0` clients and excluding `1.12.0` `font` installers for `< 1.12.0` clients).
 
 ## WinGet REST Source Endpoints
 

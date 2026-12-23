@@ -19,7 +19,7 @@ internal sealed class FeedCatalogService(
 {
     private static readonly string[] InstallableArchiveExtensions =
     [
-        ".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe",
+        ".msixbundle", ".msix", ".appxbundle", ".appx", ".msi", ".exe", ".ttf", ".otf", ".ttc", ".otc",
     ];
 
     public async Task<List<ManifestSearchResponseItemDto>> SearchAsync(
@@ -930,6 +930,7 @@ internal sealed class FeedCatalogService(
                 PortableCommandAlias = n.PortableCommandAlias,
             }).ToList() ?? yaml?.NestedInstallerFiles ?? inspected.NestedInstallerFiles,
             ArchiveBinariesDependOnPath = cfg.ArchiveBinariesDependOnPath ?? yaml?.ArchiveBinariesDependOnPath,
+            DesiredStateConfiguration = cfg.DesiredStateConfiguration ?? yaml?.DesiredStateConfiguration,
         };
     }
 
@@ -984,6 +985,7 @@ internal sealed class FeedCatalogService(
             AppsAndFeaturesEntries = mapping.AppsAndFeaturesEntries,
             Dependencies = mapping.Dependencies,
             ArchiveBinariesDependOnPath = mapping.ArchiveBinariesDependOnPath,
+            DesiredStateConfiguration = mapping.DesiredStateConfiguration,
         };
 
     private static string ResolveVersionString(
@@ -1309,6 +1311,7 @@ internal sealed class FeedCatalogService(
         ".appx" or ".appxbundle" => "appx",
         ".msi" => "msi",
         ".zip" or ".nupkg" or ".whl" or ".tgz" or ".crate" => "zip",
+        ".ttf" or ".otf" or ".ttc" or ".otc" => "font",
         _ => "exe",
     };
 

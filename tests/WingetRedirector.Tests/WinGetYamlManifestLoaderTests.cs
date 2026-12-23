@@ -221,4 +221,95 @@ public sealed class WinGetYamlManifestLoaderTests
         Assert.Equal([4294967295L, -2147483648L], codes.Installers[0].InstallerSuccessCodes!);
         Assert.Equal(4294967295L, codes.Installers[0].ExpectedReturnCodes![0].InstallerReturnCode);
     }
+
+    [Fact]
+    public void ParseDocuments_SupportsWinGet112FontAnd128DesiredStateConfiguration()
+    {
+        string yaml128 = """
+            PackageIdentifier: Contoso.DscApp
+            PackageVersion: 2.0.0
+            PackageLocale: en-US
+            Publisher: Contoso
+            PackageName: Contoso DSC App
+            License: MIT
+            ShortDescription: App with DSC v3 and PowerShell DSC resources
+            ManifestType: singleton
+            ManifestVersion: 1.28.0
+            DesiredStateConfiguration:
+              DSCv3:
+                Resources:
+                  - Type: Contoso.DscApp/Settings
+              PowerShell:
+                - RepositoryUrl: https://www.powershellgallery.com/api/v2
+                  ModuleName: Contoso.Dsc
+                  Resources:
+                    - Name: ContosoSetting
+            Installers:
+              - Architecture: x64
+                InstallerType: msix
+                InstallerUrl: https://ci.example/Contoso.DscApp_x64.msix
+              - Architecture: neutral
+                InstallerType: font
+                InstallerUrl: https://ci.example/ContosoSans.ttf
+                DesiredStateConfiguration:
+                  DSCv3:
+                    Resources:
+                      - Type: Contoso.DscApp/FontConfig
+            """;
+
+        ParsedWinGetYamlManifest parsed = WinGetYamlManifestLoader.ParseYaml(yaml128);
+        Assert.Equal("Contoso.DscApp", parsed.PackageIdentifier);
+        Assert.Equal(2, parsed.Installers.Count);
+
+        // First installer inherits root DesiredStateConfiguration.
+        Assert.Equal("msix", parsed.Installers[0].InstallerType);
+        Assert.NotNull(parsed.Installers[0].DesiredStateConfiguration);
+        Assert.Equal("Contoso.DscApp/Settings", parsed.Installers[0].DesiredStateConfiguration!.DSCv3!.Resources[0].Type);
+        Assert.Equal("Contoso.Dsc", parsed.Installers[0].DesiredStateConfiguration!.PowerShell![0].ModuleName);
+        Assert.Equal("ContosoSetting", parsed.Installers[0].DesiredStateConfiguration!.PowerShell![0].Resources[0].Name);
+
+        // Second installer uses font type and overrides DesiredStateConfiguration.
+        Assert.Equal("font", parsed.Installers[1].InstallerType);
+        Assert.Equal("Contoso.DscApp/FontConfig", parsed.Installers[1].DesiredStateConfiguration!.DSCv3!.Resources[0].Type);
+        Assert.Null(parsed.Installers[1].DesiredStateConfiguration!.PowerShell);
+
+        // Verify REST JSON manifest pass-through preserves DesiredStateConfiguration and font NestedInstallerType.
+        string restJson128 = """
+            {
+              "PackageIdentifier": "Contoso.FontPack",
+              "Versions": [
+                {
+                  "PackageVersion": "1.0.0",
+                  "DefaultLocale": {
+                    "PackageLocale": "en-US",
+                    "Publisher": "Contoso",
+                    "PackageName": "Contoso Font Pack",
+                    "License": "OFL-1.1",
+                    "ShortDescription": "Zipped font family"
+                  },
+                  "Installers": [
+                    {
+                      "InstallerSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                      "InstallerUrl": "fonts.zip",
+                      "Architecture": "neutral",
+                      "InstallerType": "zip",
+                      "NestedInstallerType": "font",
+                      "NestedInstallerFiles": [{ "RelativeFilePath": "ContosoSans.otf" }],
+                      "DesiredStateConfiguration": {
+                        "DSCv3": {
+                          "Resources": [{ "Type": "Contoso.Fonts/Family" }]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<ParsedWinGetYamlManifest> jsonParsed = WinGetYamlManifestLoader.ParseManifestFilesGroupedByPackage([("Contoso.FontPack.json", restJson128)]);
+        ParsedWinGetYamlManifest fontPack = Assert.Single(jsonParsed);
+        Assert.Equal("font", fontPack.Installers[0].NestedInstallerType);
+        Assert.Equal("Contoso.Fonts/Family", fontPack.Installers[0].DesiredStateConfiguration!.DSCv3!.Resources[0].Type);
+    }
 }

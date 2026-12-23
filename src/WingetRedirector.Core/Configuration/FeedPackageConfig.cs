@@ -138,4 +138,6 @@ public sealed class FeedInstallerMappingConfig
     public Models.DependenciesDto? Dependencies { get; set; }
 
     public bool? ArchiveBinariesDependOnPath { get; set; }
+
+    public Models.DesiredStateConfigurationDto? DesiredStateConfiguration { get; set; }
 }

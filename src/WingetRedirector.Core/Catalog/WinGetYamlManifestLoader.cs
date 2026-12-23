@@ -55,6 +55,7 @@ public sealed class YamlInstallerTemplate
     public List<AppsAndFeaturesEntryDto>? AppsAndFeaturesEntries { get; init; }
     public DependenciesDto? Dependencies { get; init; }
     public bool? ArchiveBinariesDependOnPath { get; init; }
+    public DesiredStateConfigurationDto? DesiredStateConfiguration { get; init; }
 }
 
 public static partial class WinGetYamlManifestLoader
@@ -314,6 +315,7 @@ public static partial class WinGetYamlManifestLoader
                 AppsAndFeaturesEntries = i.AppsAndFeaturesEntries?.ToList(),
                 Dependencies = i.Dependencies,
                 ArchiveBinariesDependOnPath = i.ArchiveBinariesDependOnPath,
+                DesiredStateConfiguration = i.DesiredStateConfiguration,
             }).ToList(),
         }).ToList();
     }
@@ -400,6 +402,7 @@ public static partial class WinGetYamlManifestLoader
                     AppsAndFeaturesEntries = raw.AppsAndFeaturesEntries ?? doc.AppsAndFeaturesEntries,
                     Dependencies = raw.Dependencies ?? doc.Dependencies,
                     ArchiveBinariesDependOnPath = raw.ArchiveBinariesDependOnPath ?? doc.ArchiveBinariesDependOnPath,
+                    DesiredStateConfiguration = raw.DesiredStateConfiguration ?? doc.DesiredStateConfiguration,
                 });
             }
         }
@@ -437,6 +440,11 @@ public static partial class WinGetYamlManifestLoader
 [YamlSerializable(typeof(AppsAndFeaturesEntryDto))]
 [YamlSerializable(typeof(DependenciesDto))]
 [YamlSerializable(typeof(PackageDependencyDto))]
+[YamlSerializable(typeof(DesiredStateConfigurationDto))]
+[YamlSerializable(typeof(PowerShellDscModuleDto))]
+[YamlSerializable(typeof(PowerShellDscResourceDto))]
+[YamlSerializable(typeof(DscV3ConfigurationDto))]
+[YamlSerializable(typeof(DscV3ResourceDto))]
 public sealed partial class WinGetYamlStaticContext : StaticContext;
 
 internal sealed class RawNestedInstallerFile
@@ -494,4 +502,5 @@ internal class RawWinGetInstaller
     public List<AppsAndFeaturesEntryDto>? AppsAndFeaturesEntries { get; set; }
     public DependenciesDto? Dependencies { get; set; }
     public bool? ArchiveBinariesDependOnPath { get; set; }
+    public DesiredStateConfigurationDto? DesiredStateConfiguration { get; set; }
 }

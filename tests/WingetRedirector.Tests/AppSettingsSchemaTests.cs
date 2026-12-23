@@ -100,7 +100,18 @@ public sealed class AppSettingsSchemaTests
                     "DefinitionId": 100,
                     "VersionSource": "BuildNumber",
                     "Installers": [
-                      { "ArtifactName": "drop", "FilePattern": "*.msix", "InstallerType": "msix", "Architecture": "x64" }
+                      {
+                        "ArtifactName": "drop",
+                        "FilePattern": "*.msix",
+                        "InstallerType": "msix",
+                        "Architecture": "x64",
+                        "DesiredStateConfiguration": {
+                          "DSCv3": {
+                            "Resources": [{ "Type": "Contoso.App/Config" }]
+                          }
+                        }
+                      },
+                      { "ArtifactName": "fonts", "FilePattern": "*.ttf", "InstallerType": "font", "Architecture": "neutral" }
                     ]
                   }
                 ],

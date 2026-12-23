@@ -5,7 +5,7 @@ title: WinGet Local Redirector
 
 # WinGet Local Redirector
 
-A lightweight, Native AOT localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.10.0`)** hosted in a Windows system-tray application. Install and update internal or private packages directly with `winget` using your existing local Windows credentials — **no Personal Access Tokens (PATs) stored in configuration**.
+A lightweight, Native AOT localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a Windows system-tray application. Install and update internal or private packages directly with `winget` using your existing local Windows credentials — **no Personal Access Tokens (PATs) stored in configuration**.
 
 ## Why WinGet Local Redirector?
 

@@ -1,7 +1,7 @@
 # Copilot Instructions
 
 ## Overview
-`winget-local-redirector` is a localhost .NET 11 ASP.NET Core WinGet REST Source (`1.10.0`) hosted in a Windows system-tray application (with optional `--console` mode). It serves Azure Pipelines build artifacts (`msix`, `appx`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip`) using the user's local Entra ID credentials via MSAL WAM broker (`Microsoft.Identity.Client.Broker`).
+`winget-local-redirector` is a localhost .NET 11 ASP.NET Core WinGet REST Source (`1.28.0`) hosted in a Windows system-tray application (with optional `--console` mode). It serves Azure Pipelines build artifacts (`msix`, `appx`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, `zip`, and `font`) using the user's local Entra ID credentials via MSAL WAM broker (`Microsoft.Identity.Client.Broker`).
 
 ## Build & Test
 - Build solution: `dotnet build WingetLocalRedirector.slnx`

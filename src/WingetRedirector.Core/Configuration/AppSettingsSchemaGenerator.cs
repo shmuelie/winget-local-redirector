@@ -86,9 +86,10 @@ public static class AppSettingsSchemaGenerator
         ["ManifestAssetPattern"] = "Optional glob matching release-attached WinGet YAML/JSON manifest assets.",
         ["AssetName"] = "Exact GitHub Release asset filename.",
         ["AssetPattern"] = "Glob pattern matching GitHub Release asset filename(s).",
-        ["InstallerType"] = "WinGet installer type (msix, appx, msi, wix, burn, exe, inno, nullsoft, portable, zip).",
-        ["NestedInstallerType"] = "Nested installer type inside a zip archive (portable, exe, msi, inno, nullsoft, wix, burn).",
+        ["InstallerType"] = "WinGet installer type (msix, appx, msi, wix, burn, exe, inno, nullsoft, portable, zip, font).",
+        ["NestedInstallerType"] = "Nested installer type inside a zip archive (portable, exe, msi, inno, nullsoft, wix, burn, msix, appx, font).",
         ["NestedInstallerFiles"] = "Relative paths and optional command aliases for portable/nested installers inside a zip.",
+        ["DesiredStateConfiguration"] = "WinGet 1.28.0+ Desired State Configuration (PowerShell and/or DSCv3) resource references for this installer.",
         ["Architecture"] = "Target architecture (x64, arm64, x86, neutral).",
     };
 
@@ -249,7 +250,10 @@ public static class AppSettingsSchemaGenerator
                 obj["minimum"] = 0;
                 break;
             case "InstallerType":
-                obj["enum"] = CreateStringArray("msix", "appx", "msi", "wix", "burn", "exe", "inno", "nullsoft", "portable", "zip", null);
+                obj["enum"] = CreateStringArray("msix", "appx", "msi", "wix", "burn", "exe", "inno", "nullsoft", "portable", "zip", "font", null);
+                break;
+            case "NestedInstallerType":
+                obj["enum"] = CreateStringArray("msix", "appx", "msi", "wix", "burn", "exe", "inno", "nullsoft", "portable", "font", null);
                 break;
             case "Architecture":
                 obj["enum"] = CreateStringArray("x64", "arm64", "x86", "neutral", null);
