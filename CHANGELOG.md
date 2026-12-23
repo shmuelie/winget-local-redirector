@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Microsoft Store submission packaging & listing automation (`#6`)**:
+  - Add `PerMonitorV2` DPI awareness (`SetProcessDpiAwarenessContext`) to `WingetRedirector.Tray` and `WingetRedirector.Server` so MSIX packages pass Windows App Certification Kit (`OVERALL_RESULT=PASS` for `x64` and `arm64`).
+  - Align `packaging/Package.appxmanifest.in` and `packaging/New-MsixPackage.ps1` with the Partner Center reservation (`56889Shmuelie.LocalRedirectorforWinGet`, `CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C`, publisher display name `Shmuelie`, display name `Local Redirector for WinGet`, Store ID `9PPSMF6G2GCF`) while preserving local dev signing (`-Sign`).
+  - Expand `packaging/Assets/` with full `targetsize-{16,24,32,48,256}` standard, `altform-unplated`, and `altform-lightunplated` icons and add headless Microsoft Edge SVG rasterization fallback in `packaging/Generate-MsixAssets.ps1`.
+  - Add deterministic builds (`<Deterministic>true</Deterministic>`, `<PathMap>`, and Native AOT `/PDBALTPATH:%_PDB%`), `THIRD-PARTY-NOTICES.txt` (bundled in MSIX and ZIP payloads), `SECURITY.md`, per-arch `.appxsym` Native AOT PDB archives, unsigned Partner Center `.msixupload` assembly, and `packaging/Verify-Msix.ps1` (verifying identity, payload completeness, PDB parity, and zero leaked local paths).
+  - Add source-controlled Store listing metadata (`store/listing.schema.json`, `store/listing.json`, `store/privacy-policy.txt`, `store/release-notes/v0.6.0.txt`), 7 Partner Center artwork PNGs (`packaging/New-StoreAssets.ps1`), 4 `1920x1080` desktop screenshots (`packaging/New-StoreScreenshots.ps1`), cross-PowerShell (PS 7 + Windows PowerShell 5.1) validation (`packaging/Test-StoreListing.ps1`), and delta submission bundling (`packaging/Build-StoreSubmissionBundle.ps1`).
+  - Update `.github/workflows/ci.yml` and `.github/workflows/release.yml` with cross-PowerShell Store validation, `Verify-Msix.ps1`, `.msixupload` and delta `*-store-listing.zip` release assets, explicit artifact retention, and an optional gated `microsoft-store` (`microsoft/microsoft-store-apppublisher@v1.1` / `msstore publish`) job.
+  - Add Microsoft Store install badge, link (`9PPSMF6G2GCF`), and `winget install --id 9PPSMF6G2GCF --source msstore` instructions to `README.md` and `docs/guides/getting-started.md`, and align `PRIVACY.md` with the Partner Center package family name and WinGet REST Source `1.28.0`.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

@@ -21,6 +21,20 @@ WinGet requires HTTPS (`https://`) for REST sources. You can install and trust t
 
 Choose one of the following installation methods:
 
+### Microsoft Store (Recommended)
+
+Install [Local Redirector for WinGet](https://apps.microsoft.com/detail/9PPSMF6G2GCF) directly from the Microsoft Store or with WinGet:
+
+```powershell
+winget install --id 9PPSMF6G2GCF --source msstore
+```
+
+Installing from the Microsoft Store provides:
+- Microsoft-signed MSIX installs with automatic background updates (no self-signed certificate trust required).
+- The **`wlr.exe`** App Execution Alias on `PATH` (mapped to `WingetRedirector.Server.exe`).
+- An opt-in **Startup Apps** entry (`WingetRedirector.Tray.exe`, disabled by default; toggle in **Windows Settings → Apps → Startup**).
+- Automatic DSC v3 resource discovery via `Microsoft.Windows.Appx/Discover`.
+
 ### WinGet (Community Repository)
 
 ```powershell
