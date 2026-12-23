@@ -1,3 +1,5 @@
+- name: Overview
+  href: index.md
 - name: CLI Reference
   href: cli.md
 - name: Configuration Schema

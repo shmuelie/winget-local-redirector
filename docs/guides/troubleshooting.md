@@ -1,3 +1,8 @@
+---
+title: Troubleshooting & Security
+description: Security architecture, loopback TLS setup, token isolation, CallerHeaderSecret HMAC signing, and troubleshooting for WinGet Local Redirector.
+---
+
 # Troubleshooting & Security
 
 ## Security Architecture

@@ -1,3 +1,8 @@
+---
+title: Configuration Reference
+description: Complete appsettings.json configuration schema, options, and validation rules for WinGet Local Redirector.
+---
+
 # Configuration Reference (`appsettings.json`)
 
 User configuration lives at `%APPDATA%\winget-local-redirector\appsettings.json` and hot-reloads automatically when saved.

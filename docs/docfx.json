@@ -23,17 +23,18 @@
       {
         "src": "../assets",
         "files": [
-          "icon.png",
-          "icon.svg"
+          "logo.svg",
+          "favicon.svg",
+          "favicon.ico",
+          "apple-touch-icon.png",
+          "social-preview.png"
         ],
         "dest": "images"
       },
       {
-        "src": "../src/WingetRedirector.Server/Assets",
         "files": [
-          "app.ico"
-        ],
-        "dest": "images"
+          "robots.txt"
+        ]
       },
       {
         "src": "../schemas",
@@ -43,6 +44,11 @@
         "dest": "schemas"
       }
     ],
+    "sitemap": {
+      "baseUrl": "https://shmuelie.github.io/winget-local-redirector/",
+      "priority": 0.5,
+      "changefreq": "weekly"
+    },
     "output": "_site",
     "template": [
       "default",
@@ -50,17 +56,23 @@
       "template"
     ],
     "globalMetadata": {
-      "_appTitle": "WinGet Local Redirector",
       "_appName": "WinGet Local Redirector",
-      "_appLogoPath": "images/icon.svg",
-      "_appFaviconPath": "images/app.ico",
-      "_appFooter": "WinGet Local Redirector — MIT License",
+      "_appTitle": "WinGet Local Redirector",
+      "_appLogoPath": "images/logo.svg",
+      "_appFaviconPath": "images/favicon.ico",
+      "_appFooter": "MIT License · Shmueli Englard · <a href=\"https://github.com/shmuelie/winget-local-redirector\" target=\"_blank\" rel=\"noopener noreferrer\">GitHub</a>",
+      "_siteBaseUrl": "https://shmuelie.github.io/winget-local-redirector/",
+      "_defaultDescription": "Localhost Native AOT WinGet REST Source (1.28.0) for Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases using local Windows credentials.",
+      "_socialImagePath": "images/social-preview.png",
+      "_socialImageAlt": "WinGet Local Redirector — localhost WinGet REST Source for Azure Pipelines, Azure Artifacts feeds, and GitHub Releases",
       "_enableSearch": true,
       "_enableNewTab": true,
+      "_disableContribution": false,
       "_gitContribute": {
         "repo": "https://github.com/shmuelie/winget-local-redirector",
         "branch": "main"
-      }
+      },
+      "_gitUrlPattern": "github"
     }
   }
 }

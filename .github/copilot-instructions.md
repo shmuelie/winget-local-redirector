@@ -27,4 +27,4 @@
 - **`packaging/`**:
   - `Package.appxmanifest.in`, `Generate-MsixAssets.ps1`, `Assets/*.png`, `Stage-DscManifests.ps1` (generates `*.dsc.resource.json` manifests via `dsc manifest export`), and `New-MsixPackage.ps1` (`makepri` + `makeappx pack` + `makeappx bundle`) producing `win-x64`/`win-arm64` `.msix` packages (bundling Native AOT exes, adjacent native DLLs such as `msalruntime*.dll`, and root-level `*.dsc.resource.json` manifests) and `.msixbundle` with `wlr.exe` App Execution Alias and opt-in `windows.startupTask`.
 - **`docs/`**:
-  - DocFX (`modern` template) documentation site (`docs/docfx.json`, `docs/guides/*`, `docs/reference/*`, plus root `CHANGELOG.md` and `schemas/appsettings.schema.json`), built and deployed to GitHub Pages via `.github/workflows/docs.yml`.
+  - DocFX (`modern` template + `docs/template/` overlay, pinned in `.config/dotnet-tools.json`) documentation site (`docs/docfx.json`, `docs/guides/*`, `docs/reference/*`, `docs/robots.txt`, plus root `CHANGELOG.md`, `PRIVACY.md`, and `schemas/appsettings.schema.json`), built and deployed to GitHub Pages via `.github/workflows/pages.yml`.

@@ -1,0 +1,212 @@
+name: Deploy documentation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'assets/**'
+      - 'schemas/appsettings.schema.json'
+      - 'CHANGELOG.md'
+      - 'PRIVACY.md'
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'docs/**'
+      - 'assets/**'
+      - 'schemas/appsettings.schema.json'
+      - 'CHANGELOG.md'
+      - 'PRIVACY.md'
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-pr:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-docfx-${{ hashFiles('.config/dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-docfx-
+      - name: Restore DocFX tool
+        run: dotnet tool restore
+      - name: Build DocFX site
+        run: dotnet docfx docs/docfx.json --warningsAsErrors
+      - name: Verify generated site assets and metadata
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $baseUrl = 'https://shmuelie.github.io/winget-local-redirector'
+          $appTitle = 'WinGet Local Redirector'
+          foreach ($asset in @(
+              'docs/_site/index.html',
+              'docs/_site/sitemap.xml',
+              'docs/_site/robots.txt',
+              'docs/_site/public/main.css',
+              'docs/_site/public/main.js',
+              'docs/_site/public/share.js',
+              'docs/_site/images/logo.svg',
+              'docs/_site/images/favicon.svg',
+              'docs/_site/images/favicon.ico',
+              'docs/_site/images/apple-touch-icon.png',
+              'docs/_site/images/social-preview.png',
+              'docs/_site/schemas/appsettings.schema.json'
+          )) {
+              if (-not (Test-Path -LiteralPath $asset)) {
+                  throw "Missing expected DocFX output asset: $asset"
+              }
+          }
+          $indexHtml = Get-Content -LiteralPath 'docs/_site/index.html' -Raw
+          if (-not $indexHtml.Contains("<title>$appTitle</title>")) {
+              throw "Expected deduplicated home title '<title>$appTitle</title>' in docs/_site/index.html."
+          }
+          foreach ($page in Get-ChildItem -LiteralPath 'docs/_site' -Recurse -Filter '*.html' | Where-Object { $_.Name -ne 'toc.html' }) {
+              $html = Get-Content -LiteralPath $page.FullName -Raw
+              $descCount = ([regex]::Matches($html, '<meta name="description"')).Count
+              if ($descCount -ne 1) {
+                  throw "Expected exactly 1 <meta name=`"description`"> tag in $($page.FullName), found $descCount."
+              }
+          }
+          foreach ($needle in @(
+              "<link rel=`"canonical`" href=`"$baseUrl/`">",
+              'property="og:type" content="website"',
+              'property="og:title"',
+              'property="og:description"',
+              "property=`"og:url`" content=`"$baseUrl/`"",
+              "property=`"og:image`" content=`"$baseUrl/images/social-preview.png`"",
+              'property="og:image:type" content="image/png"',
+              'name="twitter:card" content="summary_large_image"',
+              "name=`"twitter:image`" content=`"$baseUrl/images/social-preview.png`"",
+              'images/logo.svg',
+              'images/favicon.ico',
+              'images/favicon.svg',
+              'images/apple-touch-icon.png',
+              'public/share.js'
+          )) {
+              if (-not $indexHtml.Contains($needle)) {
+                  throw "Missing expected metadata or asset reference in docs/_site/index.html: $needle"
+              }
+          }
+
+  build:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-docfx-${{ hashFiles('.config/dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-docfx-
+      - name: Restore DocFX tool
+        run: dotnet tool restore
+      - name: Build DocFX site
+        run: dotnet docfx docs/docfx.json --warningsAsErrors
+      - name: Verify generated site assets and metadata
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $baseUrl = 'https://shmuelie.github.io/winget-local-redirector'
+          $appTitle = 'WinGet Local Redirector'
+          foreach ($asset in @(
+              'docs/_site/index.html',
+              'docs/_site/sitemap.xml',
+              'docs/_site/robots.txt',
+              'docs/_site/public/main.css',
+              'docs/_site/public/main.js',
+              'docs/_site/public/share.js',
+              'docs/_site/images/logo.svg',
+              'docs/_site/images/favicon.svg',
+              'docs/_site/images/favicon.ico',
+              'docs/_site/images/apple-touch-icon.png',
+              'docs/_site/images/social-preview.png',
+              'docs/_site/schemas/appsettings.schema.json'
+          )) {
+              if (-not (Test-Path -LiteralPath $asset)) {
+                  throw "Missing expected DocFX output asset: $asset"
+              }
+          }
+          $indexHtml = Get-Content -LiteralPath 'docs/_site/index.html' -Raw
+          if (-not $indexHtml.Contains("<title>$appTitle</title>")) {
+              throw "Expected deduplicated home title '<title>$appTitle</title>' in docs/_site/index.html."
+          }
+          foreach ($page in Get-ChildItem -LiteralPath 'docs/_site' -Recurse -Filter '*.html' | Where-Object { $_.Name -ne 'toc.html' }) {
+              $html = Get-Content -LiteralPath $page.FullName -Raw
+              $descCount = ([regex]::Matches($html, '<meta name="description"')).Count
+              if ($descCount -ne 1) {
+                  throw "Expected exactly 1 <meta name=`"description`"> tag in $($page.FullName), found $descCount."
+              }
+          }
+          foreach ($needle in @(
+              "<link rel=`"canonical`" href=`"$baseUrl/`">",
+              'property="og:type" content="website"',
+              'property="og:title"',
+              'property="og:description"',
+              "property=`"og:url`" content=`"$baseUrl/`"",
+              "property=`"og:image`" content=`"$baseUrl/images/social-preview.png`"",
+              'property="og:image:type" content="image/png"',
+              'name="twitter:card" content="summary_large_image"',
+              "name=`"twitter:image`" content=`"$baseUrl/images/social-preview.png`"",
+              'images/logo.svg',
+              'images/favicon.ico',
+              'images/favicon.svg',
+              'images/apple-touch-icon.png',
+              'public/share.js'
+          )) {
+              if (-not $indexHtml.Contains($needle)) {
+                  throw "Missing expected metadata or asset reference in docs/_site/index.html: $needle"
+              }
+          }
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+        with:
+          enablement: true
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: docs/_site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

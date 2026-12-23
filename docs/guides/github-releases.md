@@ -1,3 +1,8 @@
+---
+title: GitHub Releases
+description: Serve installers from public or private GitHub Releases and GitHub Enterprise Server using local gh CLI or environment token authentication.
+---
+
 # GitHub Releases
 
 Serve installers (`.msix`, `.msixbundle`, `.appx`, `.msi`, `.exe`, `.zip`) directly from **public or private GitHub Releases** — including GitHub Enterprise Server instances via `ApiBaseUrl`.
