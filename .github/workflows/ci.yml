@@ -28,16 +28,16 @@ jobs:
           $out5 = Join-Path ([System.IO.Path]::GetTempPath()) 'store-ci-ps5.zip'
 
           & ./packaging/Test-StoreListing.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./packaging/Test-StoreListing.ps1 -SelfTest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./packaging/Build-StoreSubmissionBundle.ps1 -SelfTest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./packaging/Build-StoreSubmissionBundle.ps1 -Full -OutputPath $out7
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-          & powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\packaging\Test-StoreListing.ps1'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Test-StoreListing.ps1' -SelfTest; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -SelfTest; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -Full -OutputPath '$out5'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & powershell -NoProfile -ExecutionPolicy Bypass -Command "`$ErrorActionPreference = 'Stop'; & '.\packaging\Test-StoreListing.ps1'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Test-StoreListing.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -Full -OutputPath '$out5'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           function Get-StateHash([string]$zipPath) {
@@ -64,11 +64,11 @@ jobs:
         shell: pwsh
         run: |
           ./packaging/New-MsixPackage.ps1 -Architecture x64 -Symbols -OutputDirectory artifacts/msix-ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $msix = (Get-ChildItem artifacts/msix-ci -Filter '*-win-x64.msix' | Select-Object -First 1).FullName
           $sym = (Get-ChildItem artifacts/msix-ci -Filter '*-win-x64.appxsym' | Select-Object -First 1).FullName
           ./packaging/Verify-Msix.ps1 -MsixPath $msix -AppxSymPath $sym
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   validate-arm64:
     runs-on: windows-11-arm
@@ -82,9 +82,9 @@ jobs:
         shell: pwsh
         run: |
           ./packaging/New-MsixPackage.ps1 -Architecture arm64 -Symbols -OutputDirectory artifacts/msix-ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $msix = (Get-ChildItem artifacts/msix-ci -Filter '*-win-arm64.msix' | Select-Object -First 1).FullName
           $sym = (Get-ChildItem artifacts/msix-ci -Filter '*-win-arm64.appxsym' | Select-Object -First 1).FullName
           ./packaging/Verify-Msix.ps1 -MsixPath $msix -AppxSymPath $sym
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
