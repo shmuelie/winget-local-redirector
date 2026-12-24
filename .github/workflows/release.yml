@@ -61,7 +61,7 @@ jobs:
           $isPrerelease = $tagVersion.Contains('-')
           if (-not $isPrerelease) {
             & ./packaging/Test-StoreListing.ps1 -Version $tagVersion
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           "version=$tagVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -134,7 +134,7 @@ jobs:
             -Version $version `
             -Executable 'WingetRedirector.Server.exe' `
             -GeneratorExecutable $exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           Copy-Item -LiteralPath 'THIRD-PARTY-NOTICES.txt' -Destination (Join-Path $outDir 'THIRD-PARTY-NOTICES.txt') -Force
 
@@ -160,12 +160,12 @@ jobs:
           }
 
           & ./packaging/New-MsixPackage.ps1 @msixArgs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           $msixFile = "release-assets/winget-local-redirector-v$version-$rid.msix"
           $appxSymFile = "release-assets/winget-local-redirector-v$version-$rid.appxsym"
           & ./packaging/Verify-Msix.ps1 -MsixPath $msixFile -AppxSymPath $appxSymFile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -243,7 +243,7 @@ jobs:
               $verifyArgs['RequireStoreVersion'] = $true
             }
             & ./packaging/Verify-Msix.ps1 @verifyArgs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
             # Remove standalone .appxsym from dist so GitHub Release assets stay concise (already inside .msixupload).
             Remove-Item -Path 'dist/*.appxsym' -Force -ErrorAction SilentlyContinue
@@ -325,7 +325,7 @@ jobs:
           else {
             & ./packaging/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -Full
           }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         with:

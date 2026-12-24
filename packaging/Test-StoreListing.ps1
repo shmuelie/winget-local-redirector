@@ -102,7 +102,7 @@ function Invoke-StoreListingValidation {
     }
     else {
         try {
-            $null = Get-Content -LiteralPath $schemaPath -Raw | ConvertFrom-Json
+            $null = Get-Content -LiteralPath $schemaPath -Raw -Encoding UTF8 | ConvertFrom-Json
         }
         catch {
             $errors.Add("Invalid JSON in store/listing.schema.json: $($_.Exception.Message)")
@@ -116,7 +116,7 @@ function Invoke-StoreListingValidation {
 
     $listing = $null
     try {
-        $listing = Get-Content -LiteralPath $listingPath -Raw | ConvertFrom-Json
+        $listing = Get-Content -LiteralPath $listingPath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
     catch {
         $errors.Add("Invalid JSON in store/listing.json: $($_.Exception.Message)")
@@ -226,7 +226,7 @@ function Invoke-StoreListingValidation {
                 $errors.Add("Release notes file not found: $($en.releaseNotesPath)")
             }
             else {
-                $rnText = (Get-Content -LiteralPath $rnFull -Raw).Trim()
+                $rnText = (Get-Content -LiteralPath $rnFull -Raw -Encoding UTF8).Trim()
                 if ([string]::IsNullOrWhiteSpace($rnText)) {
                     $errors.Add("Release notes file '$($en.releaseNotesPath)' is empty.")
                 }
@@ -246,7 +246,7 @@ function Invoke-StoreListingValidation {
                 $errors.Add("Expected versioned release notes file '$expectedRnRel' not found for version '$TargetVersion'.")
             }
             else {
-                $verRnText = (Get-Content -LiteralPath $expectedRnFull -Raw).Trim()
+                $verRnText = (Get-Content -LiteralPath $expectedRnFull -Raw -Encoding UTF8).Trim()
                 if ($verRnText.Length -gt 1500) {
                     $errors.Add("Release notes '$expectedRnRel' exceeds 1500 characters ($($verRnText.Length)).")
                 }
@@ -345,8 +345,8 @@ function Invoke-StoreListingValidation {
         $errors.Add("Missing store/privacy-policy.txt at '$privacyTxtPath'.")
     }
     if ((Test-Path -LiteralPath $privacyMdPath) -and (Test-Path -LiteralPath $privacyTxtPath)) {
-        $mdText = Get-Content -LiteralPath $privacyMdPath -Raw
-        $txtText = Get-Content -LiteralPath $privacyTxtPath -Raw
+        $mdText = Get-Content -LiteralPath $privacyMdPath -Raw -Encoding UTF8
+        $txtText = Get-Content -LiteralPath $privacyTxtPath -Raw -Encoding UTF8
 
         $mdNorm = Normalize-PolicyTokens -Text $mdText
         $txtNorm = Normalize-PolicyTokens -Text $txtText

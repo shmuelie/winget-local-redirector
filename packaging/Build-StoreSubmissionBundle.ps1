@@ -156,7 +156,7 @@ function Read-PreviousState {
             $zip.Dispose()
         }
     }
-    return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
 }
 
 function Convert-PsObjectToHashtable {
@@ -184,7 +184,7 @@ function New-StoreSubmissionBundleInternal {
 
     $resolvedRoot = (Resolve-Path -LiteralPath $Root).Path
     $listingPath = Join-Path $resolvedRoot 'store\listing.json'
-    $listing = Get-Content -LiteralPath $listingPath -Raw | ConvertFrom-Json
+    $listing = Get-Content -LiteralPath $listingPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $en = $listing.listings.'en-us'
 
     $rnRel = $en.releaseNotesPath
@@ -197,10 +197,10 @@ function New-StoreSubmissionBundleInternal {
     if (-not (Test-Path -LiteralPath $rnFull)) {
         throw "Release notes file not found: $rnRel"
     }
-    $releaseNotesText = ((Get-Content -LiteralPath $rnFull -Raw) -replace "`r`n", "`n").Trim()
+    $releaseNotesText = ((Get-Content -LiteralPath $rnFull -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
 
     $privacyFull = Join-Path $resolvedRoot 'store\privacy-policy.txt'
-    $privacyText = ((Get-Content -LiteralPath $privacyFull -Raw) -replace "`r`n", "`n").Trim()
+    $privacyText = ((Get-Content -LiteralPath $privacyFull -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
 
     $prevState = if ($ForceFull) { $null } else { Read-PreviousState -Path $PriorStatePath }
     $prevFields = if ($prevState) { Convert-PsObjectToHashtable -Obj $prevState.fields } else { @{} }
@@ -544,7 +544,7 @@ function Invoke-SelfTest {
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'store\privacy-policy.txt') -Destination (Join-Path $fx 'store\privacy-policy.txt')
         Copy-Item -Path (Join-Path $RepoRoot 'store\release-notes\*.txt') -Destination (Join-Path $fx 'store\release-notes')
 
-        $listingObj = Get-Content -LiteralPath (Join-Path $fx 'store\listing.json') -Raw | ConvertFrom-Json
+        $listingObj = Get-Content -LiteralPath (Join-Path $fx 'store\listing.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($a in @($listingObj.assets)) {
             [System.IO.File]::WriteAllBytes((Join-Path $fx ($a.path -replace '/', '\')), [byte[]]@(1, 2, 3, 4))
         }
