@@ -59,6 +59,10 @@ jobs:
           }
 
           $isPrerelease = $tagVersion.Contains('-')
+          if (-not $isPrerelease) {
+            & ./packaging/Test-StoreListing.ps1 -Version $tagVersion
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "version=$tagVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -132,6 +136,8 @@ jobs:
             -GeneratorExecutable $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          Copy-Item -LiteralPath 'THIRD-PARTY-NOTICES.txt' -Destination (Join-Path $outDir 'THIRD-PARTY-NOTICES.txt') -Force
+
           New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
           $appZip = "release-assets/winget-local-redirector-v$version-$rid.zip"
           $symZip = "release-assets/winget-local-redirector-v$version-symbols-$rid.zip"
@@ -150,29 +156,16 @@ jobs:
             Architecture = $msixArch
             InputDirectory = $outDir
             OutputDirectory = 'release-assets'
+            Symbols = $true
           }
 
-          $certB64 = '${{ secrets.MSIX_SIGNING_CERT_BASE64 }}'
-          $certPwd = '${{ secrets.MSIX_SIGNING_CERT_PASSWORD }}'
-          $tempPfx = $null
-          if (-not [string]::IsNullOrWhiteSpace($certB64)) {
-            $tempPfx = Join-Path ([System.IO.Path]::GetTempPath()) "msix-signing-$msixArch.pfx"
-            [System.IO.File]::WriteAllBytes($tempPfx, [Convert]::FromBase64String($certB64))
-            $msixArgs['CertificatePath'] = $tempPfx
-            if (-not [string]::IsNullOrWhiteSpace($certPwd)) {
-              $msixArgs['CertificatePassword'] = $certPwd
-            }
-          }
+          & ./packaging/New-MsixPackage.ps1 @msixArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          try {
-            & ./packaging/New-MsixPackage.ps1 @msixArgs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          finally {
-            if ($tempPfx -and (Test-Path $tempPfx)) {
-              Remove-Item $tempPfx -Force -ErrorAction SilentlyContinue
-            }
-          }
+          $msixFile = "release-assets/winget-local-redirector-v$version-$rid.msix"
+          $appxSymFile = "release-assets/winget-local-redirector-v$version-$rid.appxsym"
+          & ./packaging/Verify-Msix.ps1 -MsixPath $msixFile -AppxSymPath $appxSymFile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -180,6 +173,8 @@ jobs:
           path: |
             release-assets/*.zip
             release-assets/*.msix
+            release-assets/*.appxsym
+          retention-days: 14
           if-no-files-found: error
 
   release:
@@ -200,10 +195,11 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Bundle MSIX packages
+      - name: Bundle MSIX packages and assemble .msixupload
         shell: pwsh
         run: |
           $version = '${{ needs.validate.outputs.version }}'
+          $isPrerelease = '${{ needs.validate.outputs.prerelease }}' -eq 'true'
           $core = ($version -split '\+', 2)[0]
           $parts = $core -split '-', 2
           $nums = $parts[0] -split '\.'
@@ -231,19 +227,42 @@ jobs:
             & $makeappx bundle /d $bundleStage /p $bundlePath /bv $msixVersion /o
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+            # Assemble Partner Center .msixupload from unsigned .msixbundle + per-arch .appxsym before any sideload signing.
+            $appxSyms = @(Get-ChildItem -Path 'dist' -Filter '*.appxsym' -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
+            $msixUploadPath = "dist/winget-local-redirector-v$version.msixupload"
+            $tempUploadZip = "dist/winget-local-redirector-v$version.msixupload.zip"
+            Remove-Item $msixUploadPath, $tempUploadZip -Force -ErrorAction SilentlyContinue
+            Compress-Archive -LiteralPath (@($bundlePath) + $appxSyms) -DestinationPath $tempUploadZip -Force
+            Move-Item -LiteralPath $tempUploadZip -Destination $msixUploadPath -Force
+
+            $verifyArgs = @{
+              MsixUploadPath = $msixUploadPath
+              ExpectedVersion = $msixVersion
+            }
+            if (-not $isPrerelease) {
+              $verifyArgs['RequireStoreVersion'] = $true
+            }
+            & ./packaging/Verify-Msix.ps1 @verifyArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            # Remove standalone .appxsym from dist so GitHub Release assets stay concise (already inside .msixupload).
+            Remove-Item -Path 'dist/*.appxsym' -Force -ErrorAction SilentlyContinue
+
             $certB64 = '${{ secrets.MSIX_SIGNING_CERT_BASE64 }}'
             $certPwd = '${{ secrets.MSIX_SIGNING_CERT_PASSWORD }}'
             if (-not [string]::IsNullOrWhiteSpace($certB64)) {
               $tempPfx = Join-Path ([System.IO.Path]::GetTempPath()) 'msix-bundle-signing.pfx'
               [System.IO.File]::WriteAllBytes($tempPfx, [Convert]::FromBase64String($certB64))
               try {
-                $signArgs = @('sign', '/fd', 'SHA256', '/f', $tempPfx)
-                if (-not [string]::IsNullOrWhiteSpace($certPwd)) {
-                  $signArgs += @('/p', $certPwd)
+                foreach ($fileToSign in (@($bundlePath) + @(Get-ChildItem -Path 'dist' -Filter '*.msix' -File | Select-Object -ExpandProperty FullName))) {
+                  $signArgs = @('sign', '/fd', 'SHA256', '/f', $tempPfx)
+                  if (-not [string]::IsNullOrWhiteSpace($certPwd)) {
+                    $signArgs += @('/p', $certPwd)
+                  }
+                  $signArgs += $fileToSign
+                  & $signtool @signArgs
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 }
-                $signArgs += $bundlePath
-                & $signtool @signArgs
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
               finally {
                 Remove-Item $tempPfx -Force -ErrorAction SilentlyContinue
@@ -253,6 +272,67 @@ jobs:
           finally {
             Remove-Item $bundleStage -Recurse -Force -ErrorAction SilentlyContinue
           }
+
+      - name: Build Store listing submission bundle (delta vs prior stable release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ needs.validate.outputs.version }}'
+          $coreVer = [version](($version -split '-', 2)[0])
+          $bundleOut = "dist/winget-local-redirector-v$version-store-listing.zip"
+          $priorZip = $null
+
+          try {
+            $releasesJson = & gh api "repos/${{ github.repository }}/releases?per_page=30"
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($releasesJson)) {
+              $releases = $releasesJson | ConvertFrom-Json
+              $candidate = $null
+              $candidateVer = $null
+              foreach ($rel in @($releases)) {
+                if ($rel.draft -or $rel.prerelease) { continue }
+                $t = [string]$rel.tag_name
+                if (-not $t.StartsWith('v')) { continue }
+                $vStr = $t.Substring(1)
+                if ($vStr.Contains('-')) { continue }
+                $parsed = $null
+                if (-not [version]::TryParse($vStr, [ref]$parsed)) { continue }
+                if ($parsed -ge $coreVer) { continue }
+                $asset = @($rel.assets | Where-Object { $_.name -like '*-store-listing.zip' }) | Select-Object -First 1
+                if ($asset -and ($null -eq $candidateVer -or $parsed -gt $candidateVer)) {
+                  $candidateVer = $parsed
+                  $candidate = @{ Tag = $t; AssetName = $asset.name }
+                }
+              }
+              if ($candidate) {
+                $tmpPriorDir = Join-Path ([System.IO.Path]::GetTempPath()) 'prior-store-listing'
+                New-Item -ItemType Directory -Path $tmpPriorDir -Force | Out-Null
+                & gh release download $candidate.Tag --pattern $candidate.AssetName --dir $tmpPriorDir --clobber
+                if ($LASTEXITCODE -eq 0) {
+                  $priorZip = Join-Path $tmpPriorDir $candidate.AssetName
+                  Write-Host "Using prior stable Store listing baseline from $($candidate.Tag): $priorZip"
+                }
+              }
+            }
+          }
+          catch {
+            Write-Warning "Could not fetch prior Store listing baseline; falling back to full baseline bundle: $($_.Exception.Message)"
+          }
+
+          if ($priorZip -and (Test-Path -LiteralPath $priorZip)) {
+            & ./packaging/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -PreviousStatePath $priorZip
+          }
+          else {
+            & ./packaging/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -Full
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-upload
+          path: dist/*.msixupload
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Generate SHA256SUMS.txt and release notes
         id: prep
@@ -288,6 +368,7 @@ jobs:
             dist/*.zip
             dist/*.msix
             dist/*.msixbundle
+            dist/*.msixupload
             dist/SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -328,3 +409,42 @@ jobs:
           version: ${{ needs.validate.outputs.version }}
           installers-regex: '^winget-local-redirector-v.*-win-(x64|arm64)\.zip$'
           token: ${{ secrets.WINGET_TOKEN }}
+
+  microsoft-store:
+    needs: [validate, release]
+    if: ${{ needs.validate.outputs.prerelease != 'true' && !github.event.repository.private }}
+    runs-on: windows-latest
+    env:
+      HAS_MSSTORE_SECRETS: ${{ secrets.MSSTORE_TENANT_ID != '' && secrets.MSSTORE_SELLER_ID != '' && secrets.MSSTORE_CLIENT_ID != '' && secrets.MSSTORE_CLIENT_SECRET != '' }}
+    steps:
+      - name: Download .msixupload artifact
+        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: store-upload
+          path: store-upload
+
+      - name: Configure Microsoft Store Developer CLI
+        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
+        uses: microsoft/microsoft-store-apppublisher@v1.1
+
+      - name: Publish .msixupload to Microsoft Store Partner Center
+        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          $version = '${{ needs.validate.outputs.version }}'
+          $uploadPkg = (Resolve-Path "store-upload/winget-local-redirector-v$version.msixupload").Path
+          msstore reconfigure `
+            --tenantId $env:MSSTORE_TENANT_ID `
+            --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID `
+            --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          msstore publish $uploadPkg -id 9PPSMF6G2GCF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

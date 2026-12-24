@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -12,10 +13,15 @@ using WingetRedirector.Core.Dsc;
 
 namespace WingetRedirector.Server;
 
-public static class Program
+public static partial class Program
 {
     private const string TrayMutexName = @"Local\WingetLocalRedirector.Tray";
     private const string StartupEventArg = "--startup-event";
+    private static readonly nint DpiAwarenessContextPerMonitorAwareV2 = new(-4);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessDpiAwarenessContext(nint value);
 
     public static string DefaultUserConfigPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -37,6 +43,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        _ = SetProcessDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2);
+
         if (args.Length > 0 && args[0].Equals("dsc", StringComparison.OrdinalIgnoreCase))
         {
             return DscCommandRunner.Run(

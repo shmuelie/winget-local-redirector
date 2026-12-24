@@ -1,8 +1,10 @@
 # winget-local-redirector
 
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Local%20Redirector%20for%20WinGet-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9PPSMF6G2GCF)
+
 A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a Windows system-tray application that serves **Azure Pipelines build artifacts**, **Azure Artifacts feeds**, and **GitHub Releases** using your local Windows credentials.
 
-**Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/) · **Privacy Policy:** [PRIVACY.md](PRIVACY.md) ([Web](https://shmuelie.github.io/winget-local-redirector/PRIVACY.html))
+**Microsoft Store:** [Local Redirector for WinGet (`9PPSMF6G2GCF`)](https://apps.microsoft.com/detail/9PPSMF6G2GCF) · **Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/) · **Privacy Policy:** [PRIVACY.md](PRIVACY.md) ([Web](https://shmuelie.github.io/winget-local-redirector/PRIVACY.html)) · **Security:** [SECURITY.md](SECURITY.md)
 
 ## Features
 - **Any WinGet-installable artifact**: Supports `msix`, `appx`, `msixbundle`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip` (including synthesizing deterministic `.zip` archives on-the-fly from loose ADO artifact folders).
@@ -17,8 +19,13 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
    ```powershell
    dotnet dev-certs https --trust
    ```
-2. Install via WinGet, from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases), or from source:
-   - **WinGet**:
+2. Install from the **Microsoft Store**, via WinGet, from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases), or from source:
+   - **Microsoft Store (recommended MSIX)**: Install [Local Redirector for WinGet](https://apps.microsoft.com/detail/9PPSMF6G2GCF) from the Microsoft Store or via WinGet:
+     ```powershell
+     winget install --id 9PPSMF6G2GCF --source msstore
+     ```
+     Provides Microsoft-signed automatic updates, registers the **`wlr.exe`** App Execution Alias on `PATH`, adds an opt-in **Startup Apps** entry (disabled by default), and enables automatic DSC v3 discovery via `Microsoft.Windows.Appx/Discover`.
+   - **WinGet (Community Repository)**:
      ```powershell
      winget install Shmuelie.WinGetLocalRedirector
      ```
@@ -26,7 +33,7 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
    - **Standalone ZIP**: Download `winget-local-redirector-vX.Y.Z-win-x64.zip` (or `win-arm64`), verify with `SHA256SUMS.txt`, and extract:
      - Run `WingetRedirector.Tray.exe` from Explorer, Start Menu, or `shell:startup` to launch the system-tray host with no console window flash.
      - Run `WingetRedirector.Server.exe` from a terminal (`pwsh`, `cmd.exe`, scripts) for native blocking CLI output (`--version`, `--help`, `--console`, `--no-detach`, or default detached `--tray` startup).
-   - **MSIX / `.msixbundle`**: Build locally with `.\packaging\New-MsixPackage.ps1 -Architecture both -Bundle -Sign` (or download from GitHub Releases; unsigned release MSIX packages require signing before `Add-AppxPackage`). Installing the MSIX registers the **`wlr.exe`** App Execution Alias on `PATH` and an opt-in **Startup Apps** entry (disabled by default).
+   - **Local MSIX / `.msixbundle` / `.msixupload`**: Build locally with `.\packaging\New-MsixPackage.ps1 -Architecture both -StoreUpload -Sign` (produces per-arch `.msix`, `.appxsym`, `.msixbundle`, and unsigned Partner Center `.msixupload`, and dev-signs local copies when `-Sign` is passed).
    - **From source**:
      ```powershell
      dotnet run --project src\WingetRedirector.Server\WingetRedirector.Server.csproj
@@ -45,8 +52,9 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
 
 ## Cutting a Release
 1. Update `CHANGELOG.md` (move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`).
-2. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
-3. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, `SHA256SUMS.txt`, and build provenance attestations.
+2. Add plain-text Microsoft Store release notes at `store/release-notes/vX.Y.Z.txt` (`<= 1,500` characters) and update `releaseNotesPath` in `store/listing.json`.
+3. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
+4. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which validates Store listing metadata, publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, Partner Center `.msixupload` (with real Native AOT `.appxsym` PDBs), a delta Store listing bundle (`*-store-listing.zip`), `SHA256SUMS.txt`, build provenance attestations, and optionally submits updates to Partner Center when `MSSTORE_TENANT_ID`, `MSSTORE_SELLER_ID`, `MSSTORE_CLIENT_ID`, and `MSSTORE_CLIENT_SECRET` secrets are configured.
 
 ## Configuration Example
 Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu). Include `"$schema"` for IDE IntelliSense, autocomplete, and validation (or run `WingetRedirector.Server.exe --schema` to print the schema locally):

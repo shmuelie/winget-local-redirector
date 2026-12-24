@@ -1,10 +1,10 @@
-# Privacy Policy — WinGet Local Redirector
+# Privacy Policy — Local Redirector for WinGet
 
-**Effective Date:** December 14, 2026  
-**Publisher:** Shmueli Englard  
+**Effective Date:** December 23, 2026  
+**Publisher:** Shmuelie (Shmueli Englard)  
 **Repository:** [https://github.com/shmuelie/winget-local-redirector](https://github.com/shmuelie/winget-local-redirector)
 
-WinGet Local Redirector (`Shmuelie.WinGetLocalRedirector`) is a local, open-source Windows system-tray application and CLI that exposes a loopback-only (`localhost`) WinGet REST Source (`1.10.0`) for your own configured Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases.
+Local Redirector for WinGet (`winget-local-redirector` / `Shmuelie.WinGetLocalRedirector`) is a local, open-source Windows system-tray application and CLI that exposes a loopback-only (`localhost`) WinGet REST Source (`1.28.0`) for your own configured Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases.
 
 ## 1. No Telemetry or Publisher Data Collection
 
@@ -31,7 +31,7 @@ WinGet Local Redirector writes only the following files under your Windows user 
 | `%LOCALAPPDATA%\winget-local-redirector\logs\redirector.log` (and rotated `redirector.log.1`) | Operational and diagnostic log messages (`Information` level and above: startup, listening URL, discovery/inspection warnings, and errors). Access tokens and `CallerHeaderSecret` are not logged. | Rotates automatically to `redirector.log.1` when exceeding 5 MiB (at most 1 rotated backup file is kept). |
 | `%TEMP%\winget-inspect-*` and short-lived archive extraction temp files | Temporary files used only while streaming an artifact to compute its SHA-256 hash or inspect MSIX/MSI/PE/ZIP metadata, or while extracting files from container/feed archives. | Deleted immediately upon completion in cleanup (`finally`) blocks or upon short-lived lease expiration. |
 
-> **MSIX installs:** When installed as an MSIX package, Windows Desktop Bridge transparently redirects `%APPDATA%` and `%LOCALAPPDATA%` writes to the package's virtualized storage under `%LOCALAPPDATA%\Packages\ShmueliEnglard.WingetLocalRedirector_*\LocalCache\`.
+> **MSIX installs:** When installed as an MSIX package (including from the Microsoft Store), Windows Desktop Bridge transparently redirects `%APPDATA%` and `%LOCALAPPDATA%` writes to the package's virtualized storage under `%LOCALAPPDATA%\Packages\56889Shmuelie.LocalRedirectorforWinGet_*\LocalCache\`.
 
 ## 4. How to Delete or Clear Local Data
 

@@ -9,11 +9,14 @@ public static partial class Program
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;
     private const uint CreateNoWindow = 0x08000000;
+    private static readonly nint DpiAwarenessContextPerMonitorAwareV2 = new(-4);
     private const string ServerExecutableName = "WingetRedirector.Server.exe";
 
     [STAThread]
     public static int Main(string[] args)
     {
+        _ = SetProcessDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2);
+
         string? launcherDir = Path.GetDirectoryName(Environment.ProcessPath);
         string? serverPath = ResolveServerExecutablePath(launcherDir);
         if (serverPath is null)
@@ -166,6 +169,10 @@ public static partial class Program
 
         sb.Append('"');
     }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessDpiAwarenessContext(nint value);
 
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int MessageBoxW(nint hWnd, string text, string caption, uint type);

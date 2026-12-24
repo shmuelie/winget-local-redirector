@@ -8,14 +8,14 @@
   IgnorableNamespaces="uap uap5 desktop rescap">
 
   <Identity
-    Name="ShmueliEnglard.WingetLocalRedirector"
+    Name="56889Shmuelie.LocalRedirectorforWinGet"
     Publisher="{{PUBLISHER}}"
     Version="{{VERSION}}"
     ProcessorArchitecture="{{ARCH}}" />
 
   <Properties>
-    <DisplayName>WinGet Local Redirector</DisplayName>
-    <PublisherDisplayName>Shmueli Englard</PublisherDisplayName>
+    <DisplayName>Local Redirector for WinGet</DisplayName>
+    <PublisherDisplayName>Shmuelie</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -33,8 +33,8 @@
       Executable="WingetRedirector.Tray.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="WinGet Local Redirector"
-        Description="Localhost WinGet REST source serving Azure Pipelines build artifacts and Azure Artifacts feeds"
+        DisplayName="Local Redirector for WinGet"
+        Description="Localhost WinGet REST source serving Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
@@ -48,7 +48,7 @@
           <desktop:StartupTask
             TaskId="WingetLocalRedirectorTray"
             Enabled="false"
-            DisplayName="WinGet Local Redirector" />
+            DisplayName="Local Redirector for WinGet" />
         </desktop:Extension>
         <uap5:Extension
           Category="windows.appExecutionAlias"

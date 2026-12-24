@@ -15,4 +15,8 @@
     <InternalsVisibleTo Include="WingetRedirector.Tests" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <LinkerArg Include="/PDBALTPATH:%_PDB%" />
+  </ItemGroup>
+
 </Project>

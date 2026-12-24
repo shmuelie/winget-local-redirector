@@ -1,0 +1,7 @@
+What's new in Local Redirector for WinGet 0.6.0:
+
+- Graceful startup without a localhost HTTPS dev certificate: starts cleanly in the system tray with an Install & Trust HTTPS Certificate action (works with or without the .NET SDK) and launches the HTTPS listener automatically once trusted.
+- Rich Azure Pipelines build filtering: filter builds by BuildTags, BuildReasons, BuildNumberPattern/BuildNumberRegex, wildcard Branch patterns, BuildResults, RequiredStages, and artifact presence.
+- Enhanced Azure Artifacts feed and GitHub Releases filtering: filter by version/tag patterns, exclusions, package or release names, and target branches, with bounded pagination.
+- Upgraded WinGet REST Source support (1.28.0) and WinGet manifest support (1.12.0), plus updated Native AOT DSC v3 resources.
+- Security update: updated YamlDotNet to 18.1.2.

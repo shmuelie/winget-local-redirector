@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Packages published WingetRedirector binaries into MSIX packages and/or an .msixbundle.
+    Packages published WingetRedirector binaries into MSIX packages, .appxsym symbol archives,
+    an .msixbundle, and/or a Partner Center .msixupload package.
 #>
 param(
     [string]$Version,
@@ -8,15 +9,22 @@ param(
     [string]$Architecture = 'x64',
     [string]$InputDirectory,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\msix'),
-    [string]$Publisher = 'CN=Shmueli Englard',
+    [string]$Publisher = 'CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C',
     [switch]$LayoutOnly,
     [switch]$Bundle,
+    [switch]$Symbols,
+    [switch]$StoreUpload,
     [switch]$Sign,
     [string]$CertificatePath,
     [string]$CertificatePassword
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($StoreUpload) {
+    $Bundle = $true
+    $Symbols = $true
+}
 
 function Resolve-MsixVersion {
     param([string]$SemVer)
@@ -98,6 +106,8 @@ if ($CertificatePath -and (Test-Path $CertificatePath)) {
 }
 
 $builtMsixPaths = @()
+$builtSymbolPaths = @()
+$noticesPath = Join-Path $PSScriptRoot '..\THIRD-PARTY-NOTICES.txt'
 foreach ($arch in $archs) {
     $rid = "win-$arch"
     $publishDir = if ($InputDirectory) {
@@ -126,6 +136,11 @@ foreach ($arch in $archs) {
         }
         Copy-Item -LiteralPath $src -Destination (Join-Path $layoutDir $requiredFile) -Force
     }
+
+    if (-not (Test-Path -LiteralPath $noticesPath)) {
+        throw "Required attribution file '$noticesPath' not found."
+    }
+    Copy-Item -LiteralPath $noticesPath -Destination (Join-Path $layoutDir 'THIRD-PARTY-NOTICES.txt') -Force
 
     foreach ($dll in (Get-ChildItem -Path $publishDir -Filter '*.dll' -File)) {
         Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $layoutDir $dll.Name) -Force
@@ -168,6 +183,25 @@ foreach ($arch in $archs) {
     & $makeappx pack /d $layoutDir /p $msixPath /nv /o | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed for $arch" }
     $builtMsixPaths += $msixPath
+
+    if ($Symbols) {
+        $requiredPdbs = @('WingetRedirector.Server.pdb', 'WingetRedirector.Tray.pdb')
+        $pdbInputs = @()
+        foreach ($pdbName in $requiredPdbs) {
+            $pdbPath = Join-Path $publishDir $pdbName
+            if (-not (Test-Path -LiteralPath $pdbPath)) {
+                throw "Required Native AOT publish PDB '$pdbPath' not found for .appxsym packaging."
+            }
+            $pdbInputs += $pdbPath
+        }
+
+        $appxSymPath = Join-Path $resolvedOutput "winget-local-redirector-v$Version-$rid.appxsym"
+        $tempSymZip = Join-Path $resolvedOutput "winget-local-redirector-v$Version-$rid.appxsym.zip"
+        Remove-Item $appxSymPath, $tempSymZip -Force -ErrorAction SilentlyContinue
+        Compress-Archive -LiteralPath $pdbInputs -DestinationPath $tempSymZip -Force
+        Move-Item -LiteralPath $tempSymZip -Destination $appxSymPath -Force
+        $builtSymbolPaths += $appxSymPath
+    }
 }
 
 if ($LayoutOnly) {
@@ -175,6 +209,7 @@ if ($LayoutOnly) {
 }
 
 $outputsToSign = @($builtMsixPaths)
+$bundlePath = $null
 if ($Bundle) {
     $bundleStaging = Join-Path $resolvedOutput ("bundle-stage-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $bundleStaging -Force | Out-Null
@@ -194,6 +229,17 @@ if ($Bundle) {
     finally {
         Remove-Item $bundleStaging -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+$msixUploadPath = $null
+if ($StoreUpload) {
+    # Pack unsigned .msixbundle + per-architecture .appxsym before any local signing step.
+    $msixUploadPath = Join-Path $resolvedOutput "winget-local-redirector-v$Version.msixupload"
+    $tempUploadZip = Join-Path $resolvedOutput "winget-local-redirector-v$Version.msixupload.zip"
+    Remove-Item $msixUploadPath, $tempUploadZip -Force -ErrorAction SilentlyContinue
+    $uploadInputs = @($bundlePath) + $builtSymbolPaths
+    Compress-Archive -LiteralPath $uploadInputs -DestinationPath $tempUploadZip -Force
+    Move-Item -LiteralPath $tempUploadZip -Destination $msixUploadPath -Force
 }
 
 if ($Sign -or $CertificatePath) {
@@ -234,3 +280,7 @@ if ($Sign -or $CertificatePath) {
 
 Write-Host "MSIX packaging complete:"
 $outputsToSign | ForEach-Object { Write-Host "  $_" }
+$builtSymbolPaths | ForEach-Object { Write-Host "  $_" }
+if ($msixUploadPath) {
+    Write-Host "  $msixUploadPath"
+}

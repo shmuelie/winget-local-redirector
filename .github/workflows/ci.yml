@@ -21,9 +21,54 @@ jobs:
       - run: dotnet restore WingetLocalRedirector.slnx
       - run: dotnet build WingetLocalRedirector.slnx --no-restore -c Release
       - run: dotnet test WingetLocalRedirector.slnx --no-build -c Release
-      - name: Validate MSIX package layout and packing (x64)
+      - name: Validate Store listing & delta bundler (PowerShell 7 & Windows PowerShell 5.1)
         shell: pwsh
-        run: ./packaging/New-MsixPackage.ps1 -Architecture x64 -OutputDirectory artifacts/msix-ci
+        run: |
+          $out7 = Join-Path ([System.IO.Path]::GetTempPath()) 'store-ci-ps7.zip'
+          $out5 = Join-Path ([System.IO.Path]::GetTempPath()) 'store-ci-ps5.zip'
+
+          & ./packaging/Test-StoreListing.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./packaging/Test-StoreListing.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./packaging/Build-StoreSubmissionBundle.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./packaging/Build-StoreSubmissionBundle.ps1 -Full -OutputPath $out7
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -Command "& '.\packaging\Test-StoreListing.ps1'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Test-StoreListing.ps1' -SelfTest; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -SelfTest; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -Full -OutputPath '$out5'; if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Get-StateHash([string]$zipPath) {
+            $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+              $e = $z.GetEntry('listing-state.json')
+              $ms = New-Object System.IO.MemoryStream
+              $s = $e.Open()
+              try { $s.CopyTo($ms) } finally { $s.Dispose() }
+              $sha = [System.Security.Cryptography.SHA256]::Create()
+              try { return ([System.BitConverter]::ToString($sha.ComputeHash($ms.ToArray())) -replace '-', '').ToLowerInvariant() }
+              finally { $sha.Dispose(); $ms.Dispose() }
+            }
+            finally { $z.Dispose() }
+          }
+          $h7 = Get-StateHash $out7
+          $h5 = Get-StateHash $out5
+          if ($h7 -ne $h5) {
+            throw "Canonical listing-state.json hash mismatch between PS 7 ($h7) and PS 5.1 ($h5)."
+          }
+          Write-Host "Cross-PowerShell listing-state.json parity verified ($h7)."
+
+      - name: Validate MSIX package layout, symbols, and packing (x64)
+        shell: pwsh
+        run: |
+          ./packaging/New-MsixPackage.ps1 -Architecture x64 -Symbols -OutputDirectory artifacts/msix-ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msix = (Get-ChildItem artifacts/msix-ci -Filter '*-win-x64.msix' | Select-Object -First 1).FullName
+          $sym = (Get-ChildItem artifacts/msix-ci -Filter '*-win-x64.appxsym' | Select-Object -First 1).FullName
+          ./packaging/Verify-Msix.ps1 -MsixPath $msix -AppxSymPath $sym
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   validate-arm64:
     runs-on: windows-11-arm
@@ -33,7 +78,13 @@ jobs:
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore WingetLocalRedirector.slnx
-      - name: Validate Native AOT and MSIX packing (arm64)
+      - name: Validate Native AOT, symbols, and MSIX packing (arm64)
         shell: pwsh
-        run: ./packaging/New-MsixPackage.ps1 -Architecture arm64 -OutputDirectory artifacts/msix-ci
+        run: |
+          ./packaging/New-MsixPackage.ps1 -Architecture arm64 -Symbols -OutputDirectory artifacts/msix-ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msix = (Get-ChildItem artifacts/msix-ci -Filter '*-win-arm64.msix' | Select-Object -First 1).FullName
+          $sym = (Get-ChildItem artifacts/msix-ci -Filter '*-win-arm64.appxsym' | Select-Object -First 1).FullName
+          ./packaging/Verify-Msix.ps1 -MsixPath $msix -AppxSymPath $sym
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
