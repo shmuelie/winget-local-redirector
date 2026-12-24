@@ -7,15 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Added
-- **Microsoft Store submission packaging & listing automation (`#6`)**:
+- **Microsoft Store submission packaging & listing automation (`#6`, `#25`)**:
   - Add `PerMonitorV2` DPI awareness (`SetProcessDpiAwarenessContext`) to `WingetRedirector.Tray` and `WingetRedirector.Server` so MSIX packages pass Windows App Certification Kit (`OVERALL_RESULT=PASS` for `x64` and `arm64`).
   - Align `packaging/Package.appxmanifest.in` and `packaging/New-MsixPackage.ps1` with the Partner Center reservation (`56889Shmuelie.LocalRedirectorforWinGet`, `CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C`, publisher display name `Shmuelie`, display name `Local Redirector for WinGet`, Store ID `9PPSMF6G2GCF`) while preserving local dev signing (`-Sign`).
   - Expand `packaging/Assets/` with full `targetsize-{16,24,32,48,256}` standard, `altform-unplated`, and `altform-lightunplated` icons and add headless Microsoft Edge SVG rasterization fallback in `packaging/Generate-MsixAssets.ps1`.
   - Add deterministic builds (`<Deterministic>true</Deterministic>`, `<PathMap>`, and Native AOT `/PDBALTPATH:%_PDB%`), `THIRD-PARTY-NOTICES.txt` (bundled in MSIX and ZIP payloads), `SECURITY.md`, per-arch `.appxsym` Native AOT PDB archives, unsigned Partner Center `.msixupload` assembly, and `packaging/Verify-Msix.ps1` (verifying identity, payload completeness, PDB parity, and zero leaked local paths).
-  - Add source-controlled Store listing metadata (`store/listing.schema.json`, `store/listing.json`, `store/privacy-policy.txt`, `store/release-notes/v0.6.0.txt`), 7 Partner Center artwork PNGs (`packaging/New-StoreAssets.ps1`), 4 `1920x1080` desktop screenshots (`packaging/New-StoreScreenshots.ps1`), cross-PowerShell (PS 7 + Windows PowerShell 5.1) validation (`packaging/Test-StoreListing.ps1`), and delta submission bundling (`packaging/Build-StoreSubmissionBundle.ps1`).
+  - Add source-controlled Store listing metadata (`store/listing.schema.json`, `store/listing.json`, `store/privacy-policy.txt`, `store/release-notes/v*.txt`), 7 Partner Center artwork PNGs (`packaging/New-StoreAssets.ps1`), 4 `1920x1080` desktop screenshots (`packaging/New-StoreScreenshots.ps1`), cross-PowerShell (PS 7 + Windows PowerShell 5.1) validation (`packaging/Test-StoreListing.ps1`), and delta submission bundling (`packaging/Build-StoreSubmissionBundle.ps1`).
   - Update `.github/workflows/ci.yml` and `.github/workflows/release.yml` with cross-PowerShell Store validation, `Verify-Msix.ps1`, `.msixupload` and delta `*-store-listing.zip` release assets, explicit artifact retention, and an optional gated `microsoft-store` (`microsoft/microsoft-store-apppublisher@v1.1` / `msstore publish`) job.
   - Add Microsoft Store install badge, link (`9PPSMF6G2GCF`), and `winget install --id 9PPSMF6G2GCF --source msstore` instructions to `README.md` and `docs/guides/getting-started.md`, and align `PRIVACY.md` with the Partner Center package family name and WinGet REST Source `1.28.0`.
+- **WinGet `1.12.0` manifest & `1.28.0` REST Source support (`#22`)**: Upgrade WinGet manifest parsing/generation and REST source responses to the latest WinGet schemas (`1.12.0` / `1.28.0`), including `font` installer type support.
+
+### Changed
+- **DSC v3 hosting migration (`#20`)**: Migrate native DSC v3 resource hosting and schema generation to `Shmuelie.Dsc.Hosting` and `Shmuelie.Dsc.SchemaGen`, adding `--what-if`, persistent JSON-RPC 2.0 (`dsc rpc`), and `dsc manifest export`.
+- **Documentation site polish (`#24`)**: Align the DocFX GitHub Pages site (`docs/`) with the modern template style guide, social previews, canonical URLs, Web Share controls, and surfaced root `CHANGELOG.md`/`PRIVACY.md`.
+
+### Fixed
+- Fix release workflow secrets expression and `workflow_dispatch` tag checkout in `.github/workflows/release.yml` (`#18`).
 
 ## [0.6.0] - 2026-12-22
 
@@ -103,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.3.0...v0.4.0

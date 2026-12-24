@@ -42,7 +42,7 @@
         "dsc",
         "developer tools"
       ],
-      "releaseNotesPath": "store/release-notes/v0.6.0.txt",
+      "releaseNotesPath": "store/release-notes/v0.7.0.txt",
       "privacyPolicyUrl": "https://shmuelie.github.io/winget-local-redirector/PRIVACY.html",
       "websiteUrl": "https://shmuelie.github.io/winget-local-redirector/",
       "supportUrl": "https://github.com/shmuelie/winget-local-redirector/issues",

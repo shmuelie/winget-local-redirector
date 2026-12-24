@@ -1,0 +1,6 @@
+What's new in Local Redirector for WinGet 0.7.0:
+
+- Initial Microsoft Store MSIX release (x64 and ARM64) with PerMonitorV2 DPI awareness, complete Windows 11 taskbar/tile icons, wlr.exe CLI alias, opt-in Startup Apps integration, and automatic DSC v3 discovery.
+- Upgraded WinGet REST Source support to 1.28.0 and WinGet manifest support to 1.12.0, including font installer support.
+- Upgraded native Microsoft DSC v3 resources with --what-if support, persistent JSON-RPC 2.0 (dsc rpc), and automated manifest export.
+- Added deterministic Native AOT builds, security policy, and bundled third-party notices.
