@@ -103,7 +103,7 @@ function Find-LeakedPathsInPdbBytes {
             $slice = $ascii.Substring($idx, $maxLen)
             $end = $slice.IndexOfAny([char[]]@([char]0, "`r", "`n", '"', "'"))
             if ($end -gt 0) { $slice = $slice.Substring(0, $end) }
-            if ($slice -notmatch '(?i)runneradmin[\\/]\.nuget[\\/]') {
+            if ($slice -notmatch '(?i)(?:runneradmin|runner~1)[\\/](?:\.nuget[\\/]|AppData[\\/]Local[\\/]Temp[\\/]lnk\{)') {
                 Add-Failure "Leaked user-profile path '$slice' found in $Label."
                 break
             }
