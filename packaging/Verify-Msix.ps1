@@ -179,6 +179,8 @@ function Test-MsixArchive {
             $ns.AddNamespace('m', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
             $ns.AddNamespace('uap', 'http://schemas.microsoft.com/appx/manifest/uap/windows10')
             $ns.AddNamespace('uap5', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/5')
+            $ns.AddNamespace('uap10', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10')
+            $ns.AddNamespace('uap17', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17')
             $ns.AddNamespace('desktop', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10')
             $ns.AddNamespace('rescap', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities')
 
@@ -222,6 +224,14 @@ function Test-MsixArchive {
             $pubDispNode = $doc.SelectSingleNode('/m:Package/m:Properties/m:PublisherDisplayName', $ns)
             if (-not $pubDispNode -or $pubDispNode.InnerText -ne $ExpectedPublisherDisplayName) {
                 Add-Failure "${Label}: Properties/PublisherDisplayName '$($pubDispNode.InnerText)' != '$ExpectedPublisherDisplayName'."
+            }
+            $updateNode = $doc.SelectSingleNode('/m:Package/m:Properties/uap17:UpdateWhileInUse', $ns)
+            if (-not $updateNode -or $updateNode.InnerText -ne 'defer') {
+                Add-Failure "${Label}: Properties/uap17:UpdateWhileInUse must be 'defer'."
+            }
+            $appNode = $doc.SelectSingleNode('/m:Package/m:Applications/m:Application', $ns)
+            if (-not $appNode -or $appNode.GetAttribute('TrustLevel', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10') -ne 'mediumIL' -or $appNode.GetAttribute('RuntimeBehavior', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10') -ne 'packagedClassicApp') {
+                Add-Failure "${Label}: Application must declare uap10:TrustLevel='mediumIL' and uap10:RuntimeBehavior='packagedClassicApp'."
             }
             $aliasNode = $doc.SelectSingleNode('//uap5:ExecutionAlias', $ns)
             if (-not $aliasNode -or $aliasNode.GetAttribute('Alias') -ne 'wlr.exe') {

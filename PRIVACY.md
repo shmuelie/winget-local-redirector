@@ -8,21 +8,21 @@ Local Redirector for WinGet (`winget-local-redirector` / `Shmuelie.WinGetLocalRe
 
 ## 1. No Telemetry or Publisher Data Collection
 
-WinGet Local Redirector does **not** collect telemetry, analytics, crash reports, or usage metrics, and does **not** transmit any personal data, credentials, package lists, or artifact contents to the publisher (`Shmueli Englard`) or any third-party tracking service.
+Local Redirector for WinGet does **not** collect telemetry, analytics, crash reports, or usage metrics, and does **not** transmit any personal data, credentials, package lists, or artifact contents to the publisher (`Shmueli Englard`) or any third-party tracking service.
 
 All processing runs locally on your machine under your Windows user account.
 
 ## 2. Credentials & Authentication
 
-WinGet Local Redirector uses your existing local credentials solely to authenticate requests to the package sources you configure:
+Local Redirector for WinGet uses your existing local credentials solely to authenticate requests to the package sources you configure:
 
-- **Azure DevOps (Pipelines & Artifacts Feeds):** Acquires short-lived Microsoft Entra ID access tokens using the Microsoft Authentication Library (MSAL) Windows Account Manager (WAM) broker (`Microsoft.Identity.Client.Broker`). Tokens are managed by Windows WAM and held in process memory; WinGet Local Redirector never writes Entra ID tokens or refresh tokens to `appsettings.json`, the metadata cache, or log files.
+- **Azure DevOps (Pipelines & Artifacts Feeds):** Acquires short-lived Microsoft Entra ID access tokens using the Microsoft Authentication Library (MSAL) Windows Account Manager (WAM) broker (`Microsoft.Identity.Client.Broker`). Tokens are managed by Windows WAM and held in process memory; Local Redirector for WinGet never writes Entra ID tokens or refresh tokens to `appsettings.json`, the metadata cache, or log files.
 - **GitHub Releases:** Resolves tokens from a user-configured environment variable (`TokenEnvironmentVariable`), `GITHUB_TOKEN`/`GH_TOKEN`, or the locally authenticated GitHub CLI (`gh auth token --hostname <host>`). CLI tokens are cached in memory for up to 5 minutes and are never written to disk. Public repositories are accessed anonymously when no token is present.
 - **Cross-host token isolation:** `Authorization` headers are stripped automatically before following HTTP redirects to external storage hosts (such as Azure Storage SAS blob URLs or `objects.githubusercontent.com`).
 
 ## 3. Data Stored Locally on Your Device
 
-WinGet Local Redirector writes only the following files under your Windows user profile:
+Local Redirector for WinGet writes only the following files under your Windows user profile:
 
 | File / Location | What Is Stored | Retention & Size Limits |
 |---|---|---|
@@ -45,7 +45,7 @@ You remain in full control of all locally stored data and can remove it at any t
 
 ## 5. Network Disclosures
 
-WinGet Local Redirector makes network connections **only** to:
+Local Redirector for WinGet makes network connections **only** to:
 
 1. **Loopback (`localhost`):** Listens exclusively on `https://localhost:<port>` (`127.0.0.1` and `[::1]`) to serve local WinGet REST Source requests. Non-loopback bindings and plain HTTP listeners are rejected at startup.
 2. **User-configured upstream services:**

@@ -3,9 +3,11 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:uap17="http://schemas.microsoft.com/appx/manifest/uap/windows10/17"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 desktop rescap">
+  IgnorableNamespaces="uap uap5 uap10 uap17 desktop rescap">
 
   <Identity
     Name="56889Shmuelie.LocalRedirectorforWinGet"
@@ -17,6 +19,7 @@
     <DisplayName>Local Redirector for WinGet</DisplayName>
     <PublisherDisplayName>Shmuelie</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
+    <uap17:UpdateWhileInUse>defer</uap17:UpdateWhileInUse>
   </Properties>
 
   <Dependencies>
@@ -24,14 +27,16 @@
   </Dependencies>
 
   <Resources>
-    <Resource Language="en-us" />
+    <Resource Language="en-US" />
   </Resources>
 
   <Applications>
     <Application
       Id="App"
       Executable="WingetRedirector.Tray.exe"
-      EntryPoint="Windows.FullTrustApplication">
+      EntryPoint="Windows.FullTrustApplication"
+      uap10:TrustLevel="mediumIL"
+      uap10:RuntimeBehavior="packagedClassicApp">
       <uap:VisualElements
         DisplayName="Local Redirector for WinGet"
         Description="Localhost WinGet REST source serving Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases"

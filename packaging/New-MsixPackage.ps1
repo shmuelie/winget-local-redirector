@@ -83,7 +83,7 @@ $msixVersion = Resolve-MsixVersion -SemVer $Version
 $manifestTemplatePath = Join-Path $PSScriptRoot 'Package.appxmanifest.in'
 $assetsDir = Join-Path $PSScriptRoot 'Assets'
 if (-not (Test-Path $assetsDir) -or (Get-ChildItem $assetsDir -Filter '*.png').Count -eq 0) {
-    & (Join-Path $PSScriptRoot 'Generate-MsixAssets.ps1')
+    & (Join-Path $PSScriptRoot '..\scripts\New-StoreAssets.ps1') -Scope Msix
 }
 
 $makepri = Find-SdkTool 'makepri.exe'
