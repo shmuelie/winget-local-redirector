@@ -7,9 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g., v0.1.0). Defaults to v<Version> from Directory.Build.props.'
+        description: 'Release tag to publish (e.g., v0.7.0). Defaults to v<Version> from Directory.Build.props.'
         required: false
         type: string
+      submit_to_store:
+        description: 'Submit stable release (.msixupload + listing delta) to Microsoft Store Partner Center (manual opt-in)'
+        required: false
+        default: false
+        type: boolean
+      replace_pending_store_draft:
+        description: 'Delete an existing PendingCommit or CommitFailed Partner Center draft before submitting'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -23,7 +33,9 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      msix_version: ${{ steps.version.outputs.msix_version }}
       tag: ${{ steps.version.outputs.tag }}
+      release_ref: ${{ steps.version.outputs.release_ref }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
@@ -59,12 +71,24 @@ jobs:
           }
 
           $isPrerelease = $tagVersion.Contains('-')
+          $core = ($tagVersion -split '\+', 2)[0]
+          $parts = $core -split '-', 2
+          $nums = $parts[0] -split '\.'
+          $revision = 0
+          if ($parts.Count -gt 1) {
+            $m = [regex]::Match($parts[1], '(\d+)$')
+            $revision = if ($m.Success) { [Math]::Max(1, [int]$m.Groups[1].Value) } else { 1 }
+          }
+          $msixVersion = "$($nums[0]).$($nums[1]).$($nums[2]).$revision"
+
           if (-not $isPrerelease) {
-            & ./packaging/Test-StoreListing.ps1 -Version $tagVersion
+            & ./scripts/Test-StoreListing.ps1 -Version $tagVersion
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           "version=$tagVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "msix_version=$msixVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "release_ref=refs/tags/$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - uses: actions/setup-dotnet@v6
@@ -180,6 +204,8 @@ jobs:
   release:
     needs: [validate, publish]
     runs-on: windows-latest
+    outputs:
+      is_latest_stable: ${{ steps.store_bundle.outputs.is_latest_stable }}
     permissions:
       contents: write
       id-token: write
@@ -274,22 +300,28 @@ jobs:
           }
 
       - name: Build Store listing submission bundle (delta vs prior stable release)
+        id: store_bundle
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = '${{ needs.validate.outputs.version }}'
+          $isPrerelease = '${{ needs.validate.outputs.prerelease }}' -eq 'true'
           $coreVer = [version](($version -split '-', 2)[0])
           $bundleOut = "dist/winget-local-redirector-v$version-store-listing.zip"
           $priorZip = $null
+          $hasNewerStable = $false
 
           try {
-            $releasesJson = & gh api "repos/${{ github.repository }}/releases?per_page=30"
-            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($releasesJson)) {
-              $releases = $releasesJson | ConvertFrom-Json
-              $candidate = $null
-              $candidateVer = $null
-              foreach ($rel in @($releases)) {
+            $candidate = $null
+            $candidateVer = $null
+            $page = 1
+            while ($true) {
+              $releasesJson = & gh api "repos/${{ github.repository }}/releases?per_page=100&page=$page"
+              if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($releasesJson)) { break }
+              $releases = @($releasesJson | ConvertFrom-Json)
+              if ($releases.Count -eq 0) { break }
+              foreach ($rel in $releases) {
                 if ($rel.draft -or $rel.prerelease) { continue }
                 $t = [string]$rel.tag_name
                 if (-not $t.StartsWith('v')) { continue }
@@ -297,6 +329,10 @@ jobs:
                 if ($vStr.Contains('-')) { continue }
                 $parsed = $null
                 if (-not [version]::TryParse($vStr, [ref]$parsed)) { continue }
+                if ($parsed -gt $coreVer) {
+                  $hasNewerStable = $true
+                  continue
+                }
                 if ($parsed -ge $coreVer) { continue }
                 $asset = @($rel.assets | Where-Object { $_.name -like '*-store-listing.zip' }) | Select-Object -First 1
                 if ($asset -and ($null -eq $candidateVer -or $parsed -gt $candidateVer)) {
@@ -304,14 +340,16 @@ jobs:
                   $candidate = @{ Tag = $t; AssetName = $asset.name }
                 }
               }
-              if ($candidate) {
-                $tmpPriorDir = Join-Path ([System.IO.Path]::GetTempPath()) 'prior-store-listing'
-                New-Item -ItemType Directory -Path $tmpPriorDir -Force | Out-Null
-                & gh release download $candidate.Tag --pattern $candidate.AssetName --dir $tmpPriorDir --clobber
-                if ($LASTEXITCODE -eq 0) {
-                  $priorZip = Join-Path $tmpPriorDir $candidate.AssetName
-                  Write-Host "Using prior stable Store listing baseline from $($candidate.Tag): $priorZip"
-                }
+              if ($releases.Count -lt 100) { break }
+              $page++
+            }
+            if ($candidate) {
+              $tmpPriorDir = Join-Path ([System.IO.Path]::GetTempPath()) 'prior-store-listing'
+              New-Item -ItemType Directory -Path $tmpPriorDir -Force | Out-Null
+              & gh release download $candidate.Tag --pattern $candidate.AssetName --dir $tmpPriorDir --clobber
+              if ($LASTEXITCODE -eq 0) {
+                $priorZip = Join-Path $tmpPriorDir $candidate.AssetName
+                Write-Host "Using prior stable Store listing baseline from $($candidate.Tag): $priorZip"
               }
             }
           }
@@ -319,18 +357,24 @@ jobs:
             Write-Warning "Could not fetch prior Store listing baseline; falling back to full baseline bundle: $($_.Exception.Message)"
           }
 
+          $isLatestStable = (-not $isPrerelease) -and (-not $hasNewerStable)
+          "is_latest_stable=$($isLatestStable.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Computed IS_LATEST_STABLE=$isLatestStable"
+
           if ($priorZip -and (Test-Path -LiteralPath $priorZip)) {
-            & ./packaging/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -PreviousStatePath $priorZip
+            & ./scripts/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -PreviousStatePath $priorZip -NoSaveState
           }
           else {
-            & ./packaging/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -Full
+            & ./scripts/Build-StoreSubmissionBundle.ps1 -Version $version -OutputPath $bundleOut -Full -NoSaveState
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         with:
           name: store-upload
-          path: dist/*.msixupload
+          path: |
+            dist/*.msixupload
+            dist/*-store-listing.zip
           retention-days: 14
           if-no-files-found: error
 
@@ -339,6 +383,7 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ needs.validate.outputs.version }}'
+          $isPrerelease = '${{ needs.validate.outputs.prerelease }}' -eq 'true'
           $files = Get-ChildItem -Path 'dist' -File | Sort-Object Name
           $lines = foreach ($f in $files) {
             $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -348,14 +393,18 @@ jobs:
 
           $notesPath = 'release-notes.md'
           $hasNotes = $false
-          if (Test-Path 'CHANGELOG.md') {
-            $content = Get-Content 'CHANGELOG.md' -Raw
-            $escaped = [regex]::Escape($version)
-            $pattern = "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|^\[[^\]]+\]:|\z)"
-            $m = [regex]::Match($content, $pattern)
-            if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
-              $m.Groups[1].Value.Trim() | Set-Content -Path $notesPath -Encoding utf8
-              $hasNotes = $true
+          $storeNotesFile = "store/release-notes/v$version.txt"
+          if (-not $isPrerelease -and (Test-Path -LiteralPath $storeNotesFile -PathType Leaf)) {
+            Copy-Item -LiteralPath $storeNotesFile -Destination $notesPath -Force
+            $hasNotes = $true
+          } elseif (Test-Path 'CHANGELOG.md') {
+            try {
+              & ./scripts/New-StoreReleaseNotes.ps1 -Version $version -OutFile $notesPath
+              if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $notesPath -PathType Leaf)) {
+                $hasNotes = $true
+              }
+            } catch {
+              Write-Warning "Could not extract plain-text release notes from CHANGELOG.md: $($_.Exception.Message)"
             }
           }
           "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -415,36 +464,48 @@ jobs:
     if: ${{ needs.validate.outputs.prerelease != 'true' && !github.event.repository.private }}
     runs-on: windows-latest
     env:
-      HAS_MSSTORE_SECRETS: ${{ secrets.MSSTORE_TENANT_ID != '' && secrets.MSSTORE_SELLER_ID != '' && secrets.MSSTORE_CLIENT_ID != '' && secrets.MSSTORE_CLIENT_SECRET != '' }}
+      HAS_MSSTORE_SECRETS: ${{ secrets.MSSTORE_TENANT_ID != '' && secrets.MSSTORE_CLIENT_ID != '' && secrets.MSSTORE_CLIENT_SECRET != '' }}
     steps:
-      - name: Download .msixupload artifact
-        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || '' }}
+
+      - name: Evaluate Microsoft Store submission gate
+        id: gate
+        shell: pwsh
+        env:
+          RELEASE_GIT_REF: ${{ needs.validate.outputs.release_ref }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          IS_LATEST_STABLE: ${{ needs.release.outputs.is_latest_stable }}
+          SUBMIT_TO_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.submit_to_store || false }}
+        run: |
+          node scripts/Ci/Submit-MicrosoftStore.mjs --evaluate-gate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Download .msixupload and Store listing bundle artifacts
+        if: ${{ steps.gate.outputs.should_submit == 'true' && env.HAS_MSSTORE_SECRETS == 'true' }}
         uses: actions/download-artifact@v8
         with:
           name: store-upload
           path: store-upload
 
-      - name: Configure Microsoft Store Developer CLI
-        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
-        uses: microsoft/microsoft-store-apppublisher@v1.1
-
-      - name: Publish .msixupload to Microsoft Store Partner Center
-        if: ${{ env.HAS_MSSTORE_SECRETS == 'true' }}
+      - name: Submit .msixupload and listing delta via Partner Center Submission API
+        if: ${{ steps.gate.outputs.should_submit == 'true' && env.HAS_MSSTORE_SECRETS == 'true' }}
         shell: pwsh
         env:
+          RELEASE_GIT_REF: ${{ needs.validate.outputs.release_ref }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          IS_LATEST_STABLE: ${{ needs.release.outputs.is_latest_stable }}
+          SUBMIT_TO_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.submit_to_store || false }}
+          REPLACE_PENDING_STORE_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_pending_store_draft || false }}
+          STORE_LISTING_JSON: store/listing.json
+          APP_PACKAGE_VERSION: ${{ needs.validate.outputs.msix_version }}
           MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
           MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
         run: |
           $version = '${{ needs.validate.outputs.version }}'
-          $uploadPkg = (Resolve-Path "store-upload/winget-local-redirector-v$version.msixupload").Path
-          msstore reconfigure `
-            --tenantId $env:MSSTORE_TENANT_ID `
-            --sellerId $env:MSSTORE_SELLER_ID `
-            --clientId $env:MSSTORE_CLIENT_ID `
-            --clientSecret $env:MSSTORE_CLIENT_SECRET
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          msstore publish $uploadPkg -id 9PPSMF6G2GCF
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RELEASE_MSIXUPLOAD = (Resolve-Path "store-upload/winget-local-redirector-v$version.msixupload").Path
+          $env:RELEASE_STORE_LISTING_ZIP = (Resolve-Path "store-upload/winget-local-redirector-v$version-store-listing.zip").Path
+          node scripts/Ci/Submit-MicrosoftStore.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

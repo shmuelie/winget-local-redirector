@@ -21,22 +21,24 @@ jobs:
       - run: dotnet restore WingetLocalRedirector.slnx
       - run: dotnet build WingetLocalRedirector.slnx --no-restore -c Release
       - run: dotnet test WingetLocalRedirector.slnx --no-build -c Release
-      - name: Validate Store listing & delta bundler (PowerShell 7 & Windows PowerShell 5.1)
+      - name: Validate Store listing, release notes & delta bundler (PowerShell 7 & Windows PowerShell 5.1)
         shell: pwsh
         run: |
           $out7 = Join-Path ([System.IO.Path]::GetTempPath()) 'store-ci-ps7.zip'
           $out5 = Join-Path ([System.IO.Path]::GetTempPath()) 'store-ci-ps5.zip'
 
-          & ./packaging/Test-StoreListing.ps1
+          & ./scripts/New-StoreReleaseNotes.ps1 -SelfTest
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ./packaging/Test-StoreListing.ps1 -SelfTest
+          & ./scripts/Test-StoreListing.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ./packaging/Build-StoreSubmissionBundle.ps1 -SelfTest
+          & ./scripts/Test-StoreListing.ps1 -SelfTest
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ./packaging/Build-StoreSubmissionBundle.ps1 -Full -OutputPath $out7
+          & ./scripts/Build-StoreSubmissionBundle.ps1 -SelfTest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/Build-StoreSubmissionBundle.ps1 -Full -NoSaveState -OutputPath $out7
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-          & powershell -NoProfile -ExecutionPolicy Bypass -Command "`$ErrorActionPreference = 'Stop'; & '.\packaging\Test-StoreListing.ps1'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Test-StoreListing.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\packaging\Build-StoreSubmissionBundle.ps1' -Full -OutputPath '$out5'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }"
+          & powershell -NoProfile -ExecutionPolicy Bypass -Command "`$ErrorActionPreference = 'Stop'; & '.\scripts\New-StoreReleaseNotes.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\scripts\Test-StoreListing.ps1'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\scripts\Test-StoreListing.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\scripts\Build-StoreSubmissionBundle.ps1' -SelfTest; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; & '.\scripts\Build-StoreSubmissionBundle.ps1' -Full -NoSaveState -OutputPath '$out5'; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -59,6 +61,12 @@ jobs:
             throw "Canonical listing-state.json hash mismatch between PS 7 ($h7) and PS 5.1 ($h5)."
           }
           Write-Host "Cross-PowerShell listing-state.json parity verified ($h7)."
+
+      - name: Test Partner Center Submission API client (node:test)
+        shell: pwsh
+        run: |
+          node --test scripts/Ci/Submit-MicrosoftStore.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Validate MSIX package layout, symbols, and packing (x64)
         shell: pwsh

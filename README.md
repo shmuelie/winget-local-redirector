@@ -52,9 +52,12 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
 
 ## Cutting a Release
 1. Update `CHANGELOG.md` (move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`).
-2. Add plain-text Microsoft Store release notes at `store/release-notes/vX.Y.Z.txt` (`<= 1,500` characters) and update `releaseNotesPath` in `store/listing.json`.
+2. Generate plain-text Microsoft Store / GitHub Release notes at `store/release-notes/vX.Y.Z.txt` (`<= 1,500` characters, resolved by version convention without editing `store/listing.json`):
+   ```powershell
+   pwsh .\scripts\New-StoreReleaseNotes.ps1 -Version X.Y.Z
+   ```
 3. Bump `<Version>` in `Directory.Build.props` to `X.Y.Z` and commit on `main`.
-4. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which validates Store listing metadata, publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, Partner Center `.msixupload` (with real Native AOT `.appxsym` PDBs), a delta Store listing bundle (`*-store-listing.zip`), `SHA256SUMS.txt`, build provenance attestations, and optionally submits updates to Partner Center when `MSSTORE_TENANT_ID`, `MSSTORE_SELLER_ID`, `MSSTORE_CLIENT_ID`, and `MSSTORE_CLIENT_SECRET` secrets are configured.
+4. Create and push the matching tag (`git tag vX.Y.Z && git push origin main --tags`) to trigger `.github/workflows/release.yml`, which validates Store listing metadata (`scripts/Test-StoreListing.ps1`), publishes Native AOT `win-x64` / `win-arm64` archives, symbol ZIPs, per-arch `.msix` packages, `.msixbundle`, Partner Center `.msixupload` (with real Native AOT `.appxsym` PDBs), a true-delta Store listing bundle (`*-store-listing.zip`), `SHA256SUMS.txt`, build provenance attestations, and submits both `.msixupload` and listing deltas via the Partner Center Submission API (`scripts/Ci/Submit-MicrosoftStore.mjs`, `targetPublishMode=Manual`, gated on latest stable tag or manual `submit_to_store=true`) when `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, and `MSSTORE_CLIENT_SECRET` secrets are configured.
 
 ## Configuration Example
 Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config` from the tray menu). Include `"$schema"` for IDE IntelliSense, autocomplete, and validation (or run `WingetRedirector.Server.exe --schema` to print the schema locally):

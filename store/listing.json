@@ -1,39 +1,67 @@
 {
   "$schema": "./listing.schema.json",
   "schemaVersion": 1,
-  "productId": "9PPSMF6G2GCF",
-  "identity": {
-    "name": "56889Shmuelie.LocalRedirectorforWinGet",
+  "product": {
+    "storeProductId": "9PPSMF6G2GCF",
+    "packageIdentityName": "56889Shmuelie.LocalRedirectorforWinGet",
     "publisher": "CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C",
     "publisherDisplayName": "Shmuelie",
-    "displayName": "Local Redirector for WinGet"
+    "manifestDisplayName": "Local Redirector for WinGet",
+    "executionAlias": "wlr.exe",
+    "targetDeviceFamily": "Windows.Desktop",
+    "minOsVersion": "10.0.19041.0",
+    "architectures": [
+      "x64",
+      "ARM64"
+    ]
   },
-  "category": "DeveloperTools",
-  "subcategory": "Utilities",
-  "pricing": {
-    "priceId": "Free",
-    "isFree": true
+  "properties": {
+    "applicationCategory": "DeveloperTools_Utilities",
+    "primaryCategory": "Developer tools",
+    "subcategory": "Utilities",
+    "secondaryCategory": "Productivity",
+    "pricing": {
+      "tier": "Free",
+      "freeTrial": false
+    },
+    "websiteUrl": "https://shmuelie.github.io/winget-local-redirector/",
+    "supportUrl": "https://github.com/shmuelie/winget-local-redirector/issues",
+    "privacyPolicyUrl": "https://shmuelie.github.io/winget-local-redirector/PRIVACY.html",
+    "privacyPolicyFile": "store/privacy-policy.txt",
+    "collectsPersonalInformation": false,
+    "capabilities": [
+      "runFullTrust"
+    ],
+    "appExtensions": [
+      {
+        "category": "windows.appExecutionAlias",
+        "value": "wlr.exe"
+      },
+      {
+        "category": "windows.startupTask",
+        "value": "WingetLocalRedirectorTray"
+      }
+    ]
   },
-  "supportedLanguages": [
-    "en-us"
-  ],
+  "notesForCertification": "Local Redirector for WinGet is a Windows system-tray application (WingetRedirector.Tray.exe) and companion CLI exposed via the windows.appExecutionAlias \"wlr.exe\" (WingetRedirector.Server.exe).\n\nCapability justification (runFullTrust):\n- Runs a loopback-only ASP.NET Core Kestrel HTTPS server (127.0.0.1 / [::1]) implementing the WinGet REST Source 1.28.0 API for local Windows Package Manager (winget.exe) requests.\n- Optionally installs and trusts a localhost HTTPS certificate in the user's CurrentUser\\Root store when explicitly requested from the tray menu.\n- Acquires short-lived Microsoft Entra ID tokens via the Windows Account Manager (WAM) desktop broker and invokes local developer CLIs (gh.exe for GitHub Releases auth and winget.exe for explicit user-triggered source registration).\n- Exposes the wlr.exe CLI and Microsoft DSC v3 command-based configuration resources, and inspects downloaded installers in temporary storage to compute SHA-256 hashes and extract WinGet metadata.\n- Listens strictly on loopback, stores no credentials on disk, and collects zero telemetry.\n\nHow to test:\n1. Launch \"Local Redirector for WinGet\" from the Start menu and verify the system tray icon appears.\n2. Right-click the tray icon to inspect actions (Install & Trust HTTPS Certificate, Add to WinGet Sources, Open User Config, Open Log Folder, Exit).\n3. Open Windows Terminal or PowerShell and run \"wlr --version\" and \"wlr --help\" to verify the App Execution Alias.\n4. Run \"wlr source status\" to verify local source diagnostics, and \"wlr --schema\" to inspect the Draft 2020-12 appsettings.json schema.\n5. Run \"wlr dsc settings schema\" to verify native Microsoft DSC v3 resource execution.",
   "listings": {
-    "en-us": {
+    "en-US": {
       "title": "Local Redirector for WinGet",
       "shortTitle": "Local Redirector for WinGet",
+      "sortTitle": "Local Redirector for WinGet",
       "shortDescription": "Localhost WinGet REST Source serving Azure Pipelines artifacts, Azure Artifacts feeds, and GitHub Releases using your local Windows credentials.",
-      "description": "Local Redirector for WinGet hosts a fast, Native AOT WinGet REST Source (1.28.0) on localhost (https://localhost:50443) right from your Windows system tray so you can search, install, and upgrade private or internal CI/CD builds with standard winget commands -- with zero Personal Access Tokens stored on disk.\n\nConnect your existing engineering sources in minutes:\n- Azure Pipelines Build Artifacts: Serve MSIX, APPX, MSIXBundle, MSI, WiX, Burn, EXE, Inno Setup, Nullsoft, portable binaries, and loose artifact folders (synthesized on the fly into deterministic ZIP archives) from specific pipelines or auto-discovered multi-package pipelines, with rich branch, tag, reason, stage, and build-number filters.\n- Azure Artifacts Feeds: Serve Windows tools and installers directly from NuGet (.nupkg), npm (.tgz), PyPI (.whl/.tar.gz), and Cargo (.crate) feeds (organization- or project-scoped, with optional @view and version filters).\n- GitHub Releases: Serve public and private GitHub Releases assets using your local GitHub CLI authentication (gh auth token) or environment variables, with automatic WinGet YAML/JSON manifest merging and asset discovery.\n\nBuilt for security and Windows-native workflows:\n- Zero stored secrets: Authenticates Azure DevOps via Microsoft Entra ID Windows Account Manager (WAM) broker and strips Authorization headers across storage redirects.\n- Lightweight metadata cache: Caches only SHA-256 hashes and extracted installer metadata while streaming downloads directly from upstream.\n- Built-in CLI and DSC v3 resources: Includes the wlr.exe command-line alias (wlr source add/remove/status, --console, --schema) and native Microsoft DSC v3 / WinGet Configuration resources (Shmuelie.WinGetLocalRedirector/*) auto-discovered by DSC.\n- Guided HTTPS setup: Install and trust a localhost HTTPS certificate directly from the system tray with no .NET SDK required, and opt in to Launch at Startup in Windows Settings.",
+      "description": "Local Redirector for WinGet hosts a fast, Native AOT WinGet REST Source (1.28.0) on localhost (HTTPS port 50443) right from your Windows system tray so you can search, install, and upgrade private or internal CI/CD builds with standard winget commands -- with zero Personal Access Tokens stored on disk.\n\nConnect your existing engineering sources in minutes:\n- Azure Pipelines Build Artifacts: Serve MSIX, APPX, MSIXBundle, MSI, WiX, Burn, EXE, Inno Setup, Nullsoft, portable binaries, fonts, and loose artifact folders (synthesized on the fly into deterministic ZIP archives) from specific pipelines or auto-discovered multi-package pipelines, with rich branch, tag, reason, stage, and build-number filters.\n- Azure Artifacts Feeds: Serve Windows tools and installers directly from NuGet (.nupkg), npm (.tgz), PyPI (.whl/.tar.gz), and Cargo (.crate) feeds (organization- or project-scoped, with optional @view and version filters).\n- GitHub Releases: Serve public and private GitHub Releases assets using your local GitHub CLI authentication (gh auth token) or environment variables, with automatic WinGet YAML/JSON manifest merging and asset discovery.\n\nBuilt for security and Windows-native workflows:\n- Zero stored secrets: Authenticates Azure DevOps via Microsoft Entra ID Windows Account Manager (WAM) broker and strips Authorization headers across storage redirects.\n- Lightweight metadata cache: Caches only SHA-256 hashes and extracted installer metadata while streaming downloads directly from upstream.\n- Built-in CLI and DSC v3 resources: Includes the wlr.exe command-line alias (wlr source add/remove/status, --console, --schema) and native Microsoft DSC v3 / WinGet Configuration resources (Shmuelie.WinGetLocalRedirector/*) auto-discovered by DSC.\n- Guided HTTPS setup: Install and trust a localhost HTTPS certificate directly from the system tray with no .NET SDK required, and opt in to Launch at Startup in Windows Settings.",
       "features": [
         "Loopback-only HTTPS WinGet REST Source (1.28.0) hosted from the Windows system tray",
-        "Serve Azure Pipelines build artifacts (MSIX, MSI, EXE, Inno, Nullsoft, portable, ZIP, and folder zips)",
+        "Serve Azure Pipelines build artifacts (MSIX, MSI, EXE, Inno, Nullsoft, portable, ZIP, font, and folder zips)",
         "Serve Azure Artifacts NuGet, npm, PyPI, and Cargo feeds with version and view filtering",
-        "Serve public and private GitHub Releases assets with automatic manifest merging",
+        "Serve public and private GitHub Releases assets with automatic WinGet manifest merging",
         "Local Entra ID WAM broker and GitHub CLI authentication with zero stored PATs",
         "Native wlr.exe CLI for WinGet source management and appsettings.json JSON Schema output",
-        "Built-in Microsoft DSC v3 / WinGet Configuration resources with automatic Appx discovery",
+        "Built-in Microsoft DSC v3 and WinGet Configuration resources with automatic Appx discovery",
         "One-click localhost HTTPS certificate setup and optional Windows Startup Apps integration"
       ],
-      "searchTerms": [
+      "keywords": [
         "winget",
         "azure devops",
         "azure pipelines",
@@ -42,104 +70,92 @@
         "dsc",
         "developer tools"
       ],
-      "releaseNotesPath": "store/release-notes/v0.7.0.txt",
-      "privacyPolicyUrl": "https://shmuelie.github.io/winget-local-redirector/PRIVACY.html",
-      "websiteUrl": "https://shmuelie.github.io/winget-local-redirector/",
-      "supportUrl": "https://github.com/shmuelie/winget-local-redirector/issues",
-      "copyrightAndTrademarkInfo": "Copyright (c) Shmueli Englard. Licensed under the MIT License."
+      "copyrightAndTrademarkInfo": "Copyright (c) Shmueli Englard. Licensed under the MIT License.",
+      "licenseTerms": "",
+      "minimumHardware": [
+        "Windows 10 version 2004 (build 19041) or later on x64 or ARM64",
+        "Windows Package Manager (winget.exe) for installing packages from the local source"
+      ],
+      "recommendedHardware": [
+        "Windows 11 on x64 or ARM64 with Windows Terminal",
+        "PowerShell 7 and GitHub CLI (gh) for private GitHub Releases authentication"
+      ],
+      "images": [
+        {
+          "file": "store/assets/store-logo-300x300.png",
+          "imageType": "Icon",
+          "description": "Local Redirector for WinGet 1:1 Store app tile icon"
+        },
+        {
+          "file": "store/assets/poster-art-1440x2160.png",
+          "imageType": "StoreLogo9x16",
+          "description": "Local Redirector for WinGet 2:3 Store poster art"
+        },
+        {
+          "file": "store/assets/box-art-1080x1080.png",
+          "imageType": "StoreLogoSquare",
+          "description": "Local Redirector for WinGet 1:1 Store box art"
+        },
+        {
+          "file": "store/assets/super-hero-1920x1080.png",
+          "imageType": "PromotionalArt16x9",
+          "description": "Local Redirector for WinGet 16:9 Super hero art"
+        },
+        {
+          "file": "store/assets/square-icon-358x358.png",
+          "imageType": "SquareIcon358X358",
+          "description": "Local Redirector for WinGet 358x358 square promotional icon"
+        },
+        {
+          "file": "store/assets/background-1000x800.png",
+          "imageType": "BackgroundImage1000X800",
+          "description": "Local Redirector for WinGet 1000x800 background artwork"
+        },
+        {
+          "file": "store/assets/promotional-414x180.png",
+          "imageType": "PromotionalArtwork414X180",
+          "description": "Local Redirector for WinGet 414x180 promotional banner"
+        },
+        {
+          "file": "store/screenshots/01-tray-and-source-setup.png",
+          "imageType": "Screenshot",
+          "description": "Manage the localhost WinGet REST source and source registration from the Windows system tray or wlr CLI."
+        },
+        {
+          "file": "store/screenshots/02-winget-install-pipelines.png",
+          "imageType": "Screenshot",
+          "description": "Search and install private Azure Pipelines build artifacts directly with standard winget commands."
+        },
+        {
+          "file": "store/screenshots/03-feeds-and-github-releases.png",
+          "imageType": "Screenshot",
+          "description": "Install Windows tools from Azure Artifacts NuGet, npm, PyPI, and Cargo feeds alongside private GitHub Releases."
+        },
+        {
+          "file": "store/screenshots/04-https-cert-and-cli.png",
+          "imageType": "Screenshot",
+          "description": "Trust a localhost HTTPS certificate from the system tray and inspect source diagnostics with wlr.exe."
+        },
+        {
+          "file": "store/screenshots/05-dsc-v3-configuration.png",
+          "imageType": "Screenshot",
+          "description": "Configure settings, pipelines, feeds, and GitHub sources declaratively using built-in Microsoft DSC v3 resources."
+        },
+        {
+          "file": "store/screenshots/06-appsettings-schema-intellisense.png",
+          "imageType": "Screenshot",
+          "description": "Author appsettings.json with Draft 2020-12 JSON Schema IntelliSense for pipelines, feeds, and GitHub releases."
+        }
+      ],
+      "trailers": [
+        {
+          "title": "Local Redirector for WinGet — Overview",
+          "videoFile": "store/trailers/01-wlr-overview.mp4",
+          "thumbnailFile": "store/trailers/01-wlr-overview-thumbnail.png",
+          "thumbnailDescription": "Overview trailer showing system-tray source setup, winget installs from private CI pipelines, feeds, GitHub Releases, and DSC v3.",
+          "closedCaptionsFile": "store/trailers/01-wlr-overview.en-US.vtt"
+        }
+      ]
     }
-  },
-  "capabilities": {
-    "restrictedCapabilities": [
-      {
-        "name": "runFullTrust",
-        "justification": "Local Redirector for WinGet is a developer utility that runs a loopback-only ASP.NET Core Kestrel HTTPS server (127.0.0.1 / [::1]) implementing the WinGet REST Source API for local Windows Package Manager (winget.exe) requests. Full trust is required to: (1) bind the local HTTPS listener and optionally install/trust the user's localhost HTTPS certificate in the CurrentUser Root store when requested by the user; (2) acquire short-lived Microsoft Entra ID tokens via the Windows Account Manager (WAM) desktop broker and invoke local developer CLIs (gh.exe for GitHub Releases auth and winget.exe for explicit user-triggered source registration); (3) expose the wlr.exe App Execution Alias CLI and Microsoft DSC v3 command-based configuration resources; and (4) inspect downloaded MSI/MSIX/PE installers in temporary storage to compute SHA-256 hashes and extract WinGet metadata. The application listens strictly on loopback, stores no credentials on disk, and collects zero telemetry."
-      }
-    ]
-  },
-  "ageRating": {
-    "iarcCategory": "Utility",
-    "hasUserGeneratedContent": false,
-    "hasInAppPurchases": false,
-    "sharesPersonalInfo": false,
-    "notes": "Developer utility with no user-generated content, social features, in-app purchases, or telemetry. Suitable for all ages (IARC 3+ / Everyone)."
-  },
-  "assets": [
-    {
-      "type": "Icon",
-      "path": "store/assets/Icon.png",
-      "width": 300,
-      "height": 300,
-      "textFree": true
-    },
-    {
-      "type": "StoreLogoSquare",
-      "path": "store/assets/StoreLogoSquare.png",
-      "width": 1080,
-      "height": 1080,
-      "textFree": true
-    },
-    {
-      "type": "StoreLogo9x16",
-      "path": "store/assets/StoreLogo9x16.png",
-      "width": 1440,
-      "height": 2160,
-      "textFree": true
-    },
-    {
-      "type": "PromotionalArt16x9",
-      "path": "store/assets/PromotionalArt16x9.png",
-      "width": 1920,
-      "height": 1080,
-      "textFree": true
-    },
-    {
-      "type": "BoxArt",
-      "path": "store/assets/BoxArt.png",
-      "width": 358,
-      "height": 358,
-      "textFree": true
-    },
-    {
-      "type": "FeatureBanner",
-      "path": "store/assets/FeatureBanner.png",
-      "width": 1000,
-      "height": 800,
-      "textFree": true
-    },
-    {
-      "type": "CompactBanner",
-      "path": "store/assets/CompactBanner.png",
-      "width": 414,
-      "height": 180,
-      "textFree": true
-    }
-  ],
-  "screenshots": [
-    {
-      "path": "store/screenshots/01-tray-and-source-setup.png",
-      "width": 1920,
-      "height": 1080,
-      "caption": "Manage the localhost WinGet REST source, HTTPS certificate trust, and source registration directly from the Windows system tray or wlr CLI."
-    },
-    {
-      "path": "store/screenshots/02-winget-install-artifacts.png",
-      "width": 1920,
-      "height": 1080,
-      "caption": "Search and install private Azure Pipelines builds, Azure Artifacts feeds, and GitHub Releases directly with standard winget commands."
-    },
-    {
-      "path": "store/screenshots/03-dsc-v3-configuration.png",
-      "width": 1920,
-      "height": 1080,
-      "caption": "Configure settings, pipelines, feeds, and GitHub sources declaratively using built-in Microsoft DSC v3 and WinGet Configuration resources."
-    },
-    {
-      "path": "store/screenshots/04-appsettings-schema-intellisense.png",
-      "width": 1920,
-      "height": 1080,
-      "caption": "Author appsettings.json with Draft 2020-12 JSON Schema IntelliSense for build filters, artifact patterns, feeds, and GitHub releases."
-    }
-  ],
-  "trailers": []
+  }
 }
