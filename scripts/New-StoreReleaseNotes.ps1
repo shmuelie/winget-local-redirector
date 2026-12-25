@@ -312,7 +312,7 @@ if (-not (Test-Path -LiteralPath $ChangelogPath -PathType Leaf)) {
     throw "CHANGELOG.md not found at '$ChangelogPath'."
 }
 
-$lines = Get-Content -LiteralPath $ChangelogPath
+$lines = Get-Content -LiteralPath $ChangelogPath -Encoding UTF8
 $notes = ConvertFrom-ChangelogSectionToStoreNotes -TargetVersion $Version -ChangelogLines $lines -IncludeDetailParagraphs:$IncludeDetails
 $charCount = $notes.TrimEnd("`n").Length
 

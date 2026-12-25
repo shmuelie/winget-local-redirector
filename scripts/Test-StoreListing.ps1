@@ -200,7 +200,7 @@ function Invoke-StoreListingValidation {
         throw "Store listing file not found at '$ListingFile'."
     }
 
-    $listing = Get-Content -LiteralPath $ListingFile -Raw | ConvertFrom-Json
+    $listing = [System.IO.File]::ReadAllText($ListingFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
 
     if ($listing.schemaVersion -ne 1) {
         Add-Failure "listing.json schemaVersion must be 1 (got '$($listing.schemaVersion)')."
@@ -319,7 +319,7 @@ function Invoke-StoreListingValidation {
         }
 
         if (Test-Path -LiteralPath $newMsixPath -PathType Leaf) {
-            $newMsixText = Get-Content -LiteralPath $newMsixPath -Raw
+            $newMsixText = [System.IO.File]::ReadAllText($newMsixPath, [System.Text.Encoding]::UTF8)
             $pubPattern = [regex]::Escape($prod.publisher)
             if ($newMsixText -notmatch $pubPattern) {
                 Add-Failure "packaging/New-MsixPackage.ps1 default Publisher does not match listing.json '$($prod.publisher)'."
@@ -412,7 +412,7 @@ function Invoke-StoreListingValidation {
                 if (-not (Test-Path -LiteralPath $ppFull -PathType Leaf)) {
                     Add-Failure "Privacy policy file not found: $($props.privacyPolicyFile)"
                 } else {
-                    $ppText = Get-Content -LiteralPath $ppFull -Raw
+                    $ppText = [System.IO.File]::ReadAllText($ppFull, [System.Text.Encoding]::UTF8)
                     if ([string]::IsNullOrWhiteSpace($ppText)) {
                         Add-Failure "Privacy policy file '$($props.privacyPolicyFile)' is empty."
                     }
@@ -428,7 +428,7 @@ function Invoke-StoreListingValidation {
         if (-not (Test-Path -LiteralPath $rootPrivacy -PathType Leaf)) {
             Add-Failure 'Public privacy policy page PRIVACY.md is missing.'
         } elseif ($ppText) {
-            $mdText = Get-Content -LiteralPath $rootPrivacy -Raw
+            $mdText = [System.IO.File]::ReadAllText($rootPrivacy, [System.Text.Encoding]::UTF8)
             if ([string]::IsNullOrWhiteSpace($mdText)) {
                 Add-Failure 'PRIVACY.md is empty.'
             } else {
@@ -474,7 +474,7 @@ function Invoke-StoreListingValidation {
         if (-not $rnPath -or -not (Test-Path -LiteralPath $rnPath -PathType Leaf)) {
             Add-Failure "Store release notes file not found for version '$ExpectedVersion': $rnPath"
         } else {
-            $releaseNotesText = ((Get-Content -LiteralPath $rnPath -Raw) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
+            $releaseNotesText = (([System.IO.File]::ReadAllText($rnPath, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
             if ([string]::IsNullOrWhiteSpace($releaseNotesText)) {
                 Add-Failure "Store release notes '$rnPath' are empty."
             } elseif ($releaseNotesText.Length -gt 1500) {
@@ -802,7 +802,7 @@ function Invoke-StoreListingValidation {
                         if ($vttInfo.Length -gt $maxVttBytes) {
                             Add-Failure "[$loc] Trailer captions '$($tr.closedCaptionsFile)' exceed 50 MB."
                         }
-                        $firstLine = (Get-Content -LiteralPath $vttPath -TotalCount 1)
+                        $firstLine = (Get-Content -LiteralPath $vttPath -Encoding UTF8 -TotalCount 1)
                         if ($firstLine -notmatch '^WEBVTT(\s|$)') {
                             Add-Failure "[$loc] Trailer captions '$($tr.closedCaptionsFile)' must begin with WEBVTT header."
                         }

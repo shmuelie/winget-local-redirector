@@ -219,7 +219,7 @@ function Read-BaselineState {
             $zip.Dispose()
         }
     }
-    return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    return ([System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
 }
 
 function Write-DeterministicZip {
@@ -282,7 +282,7 @@ function Invoke-BuildStoreBundle {
     if (-not (Test-Path -LiteralPath $ListingFile -PathType Leaf)) {
         throw "Listing file not found: '$ListingFile'."
     }
-    $listing = Get-Content -LiteralPath $ListingFile -Raw | ConvertFrom-Json
+    $listing = [System.IO.File]::ReadAllText($ListingFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
 
     $rnPath = if (-not [string]::IsNullOrWhiteSpace($ExplicitReleaseNotesPath)) {
         $ExplicitReleaseNotesPath
@@ -291,7 +291,7 @@ function Invoke-BuildStoreBundle {
     }
     $releaseNotes = ''
     if (Test-Path -LiteralPath $rnPath -PathType Leaf) {
-        $releaseNotes = ((Get-Content -LiteralPath $rnPath -Raw) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
+        $releaseNotes = (([System.IO.File]::ReadAllText($rnPath, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
     }
 
     $ppRel = [string](Get-ObjectPropertyValue $listing.properties 'privacyPolicyFile')
@@ -301,7 +301,7 @@ function Invoke-BuildStoreBundle {
         Join-Path $Root 'store\privacy-policy.txt'
     }
     $privacyText = if (Test-Path -LiteralPath $ppPath -PathType Leaf) {
-        ((Get-Content -LiteralPath $ppPath -Raw) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
+        (([System.IO.File]::ReadAllText($ppPath, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n")
     } else {
         ''
     }

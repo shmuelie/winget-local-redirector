@@ -235,7 +235,7 @@ $svgPath = Join-Path $RepoRoot 'assets\logo.svg'
 if (-not (Test-Path -LiteralPath $svgPath -PathType Leaf)) {
     throw "Master vector logo not found at '$svgPath'."
 }
-$svgMarkup = Get-Content -LiteralPath $svgPath -Raw
+$svgMarkup = [System.IO.File]::ReadAllText($svgPath, [System.Text.Encoding]::UTF8)
 $edgeExe = Find-EdgeExecutable
 $generated = New-Object 'System.Collections.Generic.List[string]'
 
