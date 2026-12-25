@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.200
+Local Redirector for WinGet hosts a loopback WinGet REST Source from your Windows system tray.
+
+00:00:04.200 --> 00:00:08.200
+Register the local source and manage HTTPS certificate trust from the tray menu or wlr CLI.
+
+00:00:08.200 --> 00:00:12.200
+Search and install private Azure Pipelines artifacts directly with standard winget commands.
+
+00:00:12.200 --> 00:00:16.200
+Serve Azure Artifacts feeds and private GitHub Releases with zero stored Personal Access Tokens.
+
+00:00:16.200 --> 00:00:20.200
+Configure settings, pipelines, feeds, and GitHub sources declaratively with Microsoft DSC v3.
+
+00:00:20.200 --> 00:00:24.200
+Edit appsettings.json with Draft 2020-12 JSON Schema IntelliSense and live hot-reload.
+
+00:00:24.200 --> 00:00:28.500
+Install Local Redirector for WinGet from the Microsoft Store for Windows x64 and ARM64.
