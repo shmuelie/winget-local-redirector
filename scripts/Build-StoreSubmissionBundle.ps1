@@ -594,7 +594,7 @@ function Invoke-BuildStoreBundle {
             }
 
             if ($deltaApiImages.Count -gt 0) {
-                $deltaBaseListing['images'] = @($deltaApiImages)
+                $deltaBaseListing['images'] = $deltaApiImages.ToArray()
             }
 
             # --- Diff trailers independently per .mp4, thumbnail .png, .vtt ---
@@ -715,14 +715,14 @@ function Invoke-BuildStoreBundle {
                     $apiListings[$loc] = [ordered]@{ baseListing = $deltaBaseListing }
                 }
                 $localeChangesSummary[$loc] = [ordered]@{
-                    changedFields        = @($changedFields)
-                    addedImages          = @($addedImages)
-                    updatedImageFiles    = @($updatedImageFiles)
-                    updatedImageCaptions = @($updatedImageCaptions)
-                    removedImages        = @($removedImages)
-                    addedTrailers        = @($addedTrailers)
-                    updatedTrailers      = @($updatedTrailers)
-                    removedTrailers      = @($removedTrailers)
+                    changedFields        = $changedFields.ToArray()
+                    addedImages          = $addedImages.ToArray()
+                    updatedImageFiles    = $updatedImageFiles.ToArray()
+                    updatedImageCaptions = $updatedImageCaptions.ToArray()
+                    removedImages        = $removedImages.ToArray()
+                    addedTrailers        = $addedTrailers.ToArray()
+                    updatedTrailers      = $updatedTrailers.ToArray()
+                    removedTrailers      = $removedTrailers.ToArray()
                 }
 
                 $guideLines.Add("## Store Listing ($loc)")
@@ -835,7 +835,9 @@ function Invoke-BuildStoreBundle {
             $submissionApi['listings'] = $apiListings
         }
         if ($apiTrailersByVideo.Count -gt 0) {
-            $submissionApi['trailers'] = @($apiTrailersByVideo.Values)
+            $trailerVals = New-Object 'System.Collections.Generic.List[object]'
+            foreach ($tv in $apiTrailersByVideo.Values) { $trailerVals.Add($tv) }
+            $submissionApi['trailers'] = $trailerVals.ToArray()
         }
         if ($submissionApi.Count -gt 0) {
             [System.IO.File]::WriteAllText((Join-Path $stageDir 'submission-api.json'), ((ConvertTo-CanonicalJson -Value $submissionApi) + "`n"), $script:Utf8NoBom)
@@ -846,9 +848,9 @@ function Invoke-BuildStoreBundle {
             version         = $TargetVersion
             baselineVersion = $baselineVersion
             hasChanges      = $hasAnyChange
-            changedTopLevel = @($changedTopLevel)
+            changedTopLevel = $changedTopLevel.ToArray()
             locales         = $localeChangesSummary
-            removedLocales  = @($removedLocales)
+            removedLocales  = $removedLocales.ToArray()
             unchangedCounts = [ordered]@{
                 fields   = $unchangedFieldsCount
                 images   = $unchangedImagesCount
@@ -1016,7 +1018,7 @@ function Invoke-StoreBundleSelfTests {
         $rNoChange = Invoke-BuildStoreBundle -Root $temp -ListingFile $listingFile -TargetVersion '1.0.0' -ZipDestination $zipNoChange -BaselinePath $zipFull -SkipSaveState
         if ($rNoChange.HasChanges) { throw 'SelfTest 2 (no-change): expected HasChanges=$false.' }
         $entriesNoChange = Get-ZipEntryNames -ZipPath $zipNoChange
-        if ($entriesNoChange -contains 'submission-api.json' -or ($entriesNoChange | Where-Object { $_ -like 'assets/*' -or $_ -like 'screenshots/*' -or $_ -like 'trailers/*' }).Count -gt 0) {
+        if ($entriesNoChange -contains 'submission-api.json' -or @($entriesNoChange | Where-Object { $_ -like 'assets/*' -or $_ -like 'screenshots/*' -or $_ -like 'trailers/*' }).Count -gt 0) {
             throw "SelfTest 2 (no-change): unexpected files in delta: $($entriesNoChange -join ', ')"
         }
 
