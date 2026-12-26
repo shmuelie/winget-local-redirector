@@ -180,6 +180,67 @@ function Normalize-PolicyTokens {
     return $s
 }
 
+function Get-ImplementationJargonRules {
+    return @(
+        # Compilation, runtime, and framework internals (never allowlistable)
+        @{ Label = 'Native AOT';          Pattern = '(?i)(?<!\w)native[\s-]+aot(?!\w)';                               Allowlistable = $false },
+        @{ Label = 'NAOT';                Pattern = '(?i)(?<!\w)naot(?!\w)';                                          Allowlistable = $false },
+        @{ Label = 'PublishAot';          Pattern = '(?i)(?<!\w)publishaot(?!\w)';                                    Allowlistable = $false },
+        @{ Label = 'AOT-compiled';        Pattern = '(?i)(?<!\w)aot[\s-]+compiled(?!\w)';                             Allowlistable = $false },
+        @{ Label = 'IL trimming';         Pattern = '(?i)(?<!\w)il[\s-]+trimm(?:ing|ed)(?!\w)';                       Allowlistable = $false },
+        @{ Label = 'ReadyToRun';          Pattern = '(?i)(?<!\w)(?:readytorun|r2r)(?!\w)';                            Allowlistable = $false },
+        @{ Label = 'self-contained';      Pattern = '(?i)(?<!\w)self[\s-]+contained(?!\w)';                           Allowlistable = $false },
+        @{ Label = '.NET SDK';            Pattern = '(?i)(?<!\w)\.net\s+sdk(?!\w)';                                   Allowlistable = $false },
+        @{ Label = '.NET version';        Pattern = '(?i)(?<!\w)\.net\s+(?:framework\s+)?\d+(?:\.\d+)?(?!\w)';        Allowlistable = $false },
+        @{ Label = 'WinUI';               Pattern = '(?i)(?<!\w)winui(?:\s*\d+)?(?!\w)';                              Allowlistable = $false },
+        @{ Label = 'Windows App SDK';     Pattern = '(?i)(?<!\w)windows\s+app\s+sdk(?!\w)';                           Allowlistable = $false },
+        @{ Label = 'WPF';                 Pattern = '(?i)(?<!\w)wpf(?!\w)';                                           Allowlistable = $false },
+        @{ Label = 'Electron';            Pattern = '(?i)(?<!\w)electron(?!\w)';                                      Allowlistable = $false },
+        @{ Label = 'source generator';    Pattern = '(?i)(?<!\w)source[\s-]+generat(?:or|ors|ed)(?!\w)';              Allowlistable = $false },
+        @{ Label = 'P/Invoke';            Pattern = '(?i)(?<!\w)p/invoke(?!\w)';                                      Allowlistable = $false },
+        @{ Label = 'msixupload';          Pattern = '(?i)(?<!\w)\.?msixupload(?!\w)';                                 Allowlistable = $false },
+        @{ Label = '.appxsym';            Pattern = '(?i)(?<!\w)\.?appxsym(?!\w)';                                    Allowlistable = $false },
+        @{ Label = 'Package.appxmanifest'; Pattern = '(?i)(?<!\w)package\.appxmanifest(?:\.in)?(?!\w)';               Allowlistable = $false },
+        @{ Label = 'PerMonitorV2';        Pattern = '(?i)(?<!\w)permonitorv2(?!\w)';                                  Allowlistable = $false },
+        @{ Label = 'PDB';                 Pattern = '(?i)(?<!\w)\.?pdbs?(?!\w)';                                      Allowlistable = $false },
+        @{ Label = 'GitHub Actions';      Pattern = '(?i)(?<!\w)github\s+actions(?!\w)';                              Allowlistable = $false },
+        # Supported installer package formats (explicitly allowlistable per app domain)
+        @{ Label = 'MSIX';                Pattern = '(?i)(?<!\w)msix(?!\w)';                                          Allowlistable = $true },
+        @{ Label = 'APPX';                Pattern = '(?i)(?<!\w)appx(?!\w)';                                          Allowlistable = $true },
+        @{ Label = 'MSIXBundle';          Pattern = '(?i)(?<!\w)msixbundle(?!\w)';                                    Allowlistable = $true }
+    )
+}
+
+function Find-ImplementationJargonMatches {
+    param(
+        [AllowEmptyString()][string] $Text,
+        [AllowEmptyCollection()][string[]] $AllowedDomainTerms = @('MSIX', 'APPX', 'MSIXBundle')
+    )
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return @()
+    }
+    $allowSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($term in @($AllowedDomainTerms)) {
+        if (-not [string]::IsNullOrWhiteSpace($term)) {
+            [void]$allowSet.Add($term.Trim())
+        }
+    }
+    $hits = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($rule in (Get-ImplementationJargonRules)) {
+        if ($rule.Allowlistable -and $allowSet.Contains([string]$rule.Label)) {
+            continue
+        }
+        $m = [regex]::Match($Text, [string]$rule.Pattern)
+        if ($m.Success) {
+            $hits.Add([pscustomobject]@{
+                Label = [string]$rule.Label
+                Match = $m.Value
+            })
+        }
+    }
+    return $hits.ToArray()
+}
+
 function Invoke-StoreListingValidation {
     param(
         [Parameter(Mandatory)][string] $Root,
@@ -187,7 +248,8 @@ function Invoke-StoreListingValidation {
         [string] $ExpectedVersion,
         [string] $ExplicitReleaseNotesPath,
         [switch] $NoReleaseNotes,
-        [switch] $SkipFfprobe
+        [switch] $SkipFfprobe,
+        [AllowEmptyCollection()][string[]] $AllowedDomainTerms = @('MSIX', 'APPX', 'MSIXBundle')
     )
 
     $errors = New-Object 'System.Collections.Generic.List[string]'
@@ -195,6 +257,12 @@ function Invoke-StoreListingValidation {
 
     function Add-Failure([string] $Msg) { $errors.Add($Msg) }
     function Add-Warn([string] $Msg) { $warnings.Add($Msg) }
+    function Test-ShopperCopy([string] $FieldLabel, [string] $Text) {
+        $jargonHits = @(Find-ImplementationJargonMatches -Text $Text -AllowedDomainTerms $AllowedDomainTerms)
+        foreach ($hit in $jargonHits) {
+            Add-Failure "$FieldLabel contains disallowed implementation jargon '$($hit.Label)' (matched '$($hit.Match)'). Remove internal build/runtime details from shopper-facing Store copy."
+        }
+    }
 
     if (-not (Test-Path -LiteralPath $ListingFile -PathType Leaf)) {
         throw "Store listing file not found at '$ListingFile'."
@@ -483,6 +551,7 @@ function Invoke-StoreListingValidation {
             if ($releaseNotesText -match '(?m)^#{1,6}\s+' -or $releaseNotesText -match '\[[^\]]+\]\(https?://') {
                 Add-Failure "Store release notes '$rnPath' must be plain text without Markdown headings or links."
             }
+            Test-ShopperCopy -FieldLabel "Store release notes '$rnPath'" -Text $releaseNotesText
         }
     }
 
@@ -532,6 +601,7 @@ function Invoke-StoreListingValidation {
             } elseif ($entry.shortDescription.Length -gt 270) {
                 Add-Warn "[$loc] shortDescription is $($entry.shortDescription.Length) chars (Partner Center recommends <= 270)."
             }
+            Test-ShopperCopy -FieldLabel "[$loc] shortDescription" -Text ([string]$entry.shortDescription)
         }
 
         if ([string]::IsNullOrWhiteSpace($entry.description)) {
@@ -546,6 +616,7 @@ function Invoke-StoreListingValidation {
             if ($entry.description -match '(?i)(https?://|\bwww\.)') {
                 Add-Failure "[$loc] description must not contain URLs (use properties website/support/privacy URL fields instead)."
             }
+            Test-ShopperCopy -FieldLabel "[$loc] description" -Text ([string]$entry.description)
         }
 
         # Features: 1..20, <= 200 chars, no leading bullets
@@ -563,6 +634,7 @@ function Invoke-StoreListingValidation {
             if ($f -match $bulletRegex) {
                 Add-Failure "[$loc] features[$i] must not include a leading bullet character."
             }
+            Test-ShopperCopy -FieldLabel "[$loc] features[$i]" -Text $f
         }
 
         # Keywords: 1..7 unique, <= 40 chars each, <= 21 total separate words
@@ -584,6 +656,7 @@ function Invoke-StoreListingValidation {
             if (-not $seenKeywords.Add($kw)) {
                 Add-Failure "[$loc] Duplicate keyword '$kw'."
             }
+            Test-ShopperCopy -FieldLabel "[$loc] keywords[$i]" -Text $kw
             $words = @($kw -split '\s+' | Where-Object { $_ -ne '' })
             $totalKeywordWords += $words.Count
         }
@@ -631,6 +704,9 @@ function Invoke-StoreListingValidation {
             }
             if ($img.description -and $img.description.Length -gt 200) {
                 Add-Failure "[$loc] Image caption for '$imgRel' is $($img.description.Length) chars (limit: 200)."
+            }
+            if ($img.description) {
+                Test-ShopperCopy -FieldLabel "[$loc] Image caption ('$imgRel')" -Text ([string]$img.description)
             }
             try {
                 $imgPath = Resolve-RepoRelativePath -Root $Root -RelativePath $imgRel
@@ -689,9 +765,14 @@ function Invoke-StoreListingValidation {
         foreach ($tr in $trailers) {
             if ([string]::IsNullOrWhiteSpace($tr.title) -or $tr.title.Length -gt 255) {
                 Add-Failure "[$loc] Trailer title must be 1..255 characters."
+            } else {
+                Test-ShopperCopy -FieldLabel "[$loc] Trailer title ('$($tr.videoFile)')" -Text ([string]$tr.title)
             }
             if ($tr.thumbnailDescription -and $tr.thumbnailDescription.Length -gt 200) {
                 Add-Failure "[$loc] Trailer thumbnailDescription exceeds 200 characters."
+            }
+            if ($tr.thumbnailDescription) {
+                Test-ShopperCopy -FieldLabel "[$loc] Trailer thumbnailDescription ('$($tr.videoFile)')" -Text ([string]$tr.thumbnailDescription)
             }
             if (-not $seenThumbnails.Add([string]$tr.thumbnailFile)) {
                 Add-Failure "[$loc] Each trailer must use a distinct thumbnail image ('$($tr.thumbnailFile)' reused)."
@@ -806,6 +887,8 @@ function Invoke-StoreListingValidation {
                         if ($firstLine -notmatch '^WEBVTT(\s|$)') {
                             Add-Failure "[$loc] Trailer captions '$($tr.closedCaptionsFile)' must begin with WEBVTT header."
                         }
+                        $vttText = [System.IO.File]::ReadAllText($vttPath, [System.Text.Encoding]::UTF8)
+                        Test-ShopperCopy -FieldLabel "[$loc] Trailer captions ('$($tr.closedCaptionsFile)')" -Text $vttText
                     }
                 } catch {
                     Add-Failure "[$loc] $($_.Exception.Message)"
@@ -1084,7 +1167,72 @@ function Invoke-StoreListingSelfTests {
         $r10 = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
         if ($r10.Passed -or ($r10.Errors -join ' ') -notmatch 'WEBVTT') { throw 'SelfTest 10 (invalid VTT header) should fail.' }
 
-        Write-Host 'Test-StoreListing.ps1 -SelfTest passed (10/10 scenarios).'
+        # Restore clean VTT for jargon tests
+        [System.IO.File]::WriteAllText((Join-Path $temp 'store\trailers\01-demo.en-US.vtt'), "WEBVTT`n`n00:00:00.000 --> 00:00:02.000`nDemo.`n", $utf8)
+
+        # 11. Implementation jargon in shopper-facing listing fields & captions rejected
+        $o = New-BaseListingObj
+        $o.listings['en-US'].shortDescription = 'Fast NAOT local source.'
+        $o.listings['en-US'].description = 'Compiled with Native AOT, PublishAot, and self-contained WinUI 3 on Windows App SDK with no .NET SDK.'
+        $o.listings['en-US'].features = @('Ships .appxsym debug symbols')
+        $o.listings['en-US'].keywords = @('winget', 'native aot')
+        $o.listings['en-US'].images[7].description = 'Screenshot of WinUI interface'
+        $o.listings['en-US'].trailers[0].title = 'Native AOT overview'
+        $o.listings['en-US'].trailers[0].thumbnailDescription = 'Built with Windows App SDK'
+        & $writeListing $o
+        [System.IO.File]::WriteAllText((Join-Path $temp 'store\trailers\01-demo.en-US.vtt'), "WEBVTT`n`n00:00:00.000 --> 00:00:02.000`nCompiled with Native AOT.`n", $utf8)
+        $r11 = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
+        $r11Joined = $r11.Errors -join "`n"
+        if ($r11.Passed) { throw 'SelfTest 11 (implementation jargon in shopper fields) should fail.' }
+        foreach ($expectedNeedle in @('shortDescription', 'description', 'features\[0\]', 'keywords\[1\]', 'Image caption', 'Trailer title', 'Trailer thumbnailDescription', 'Trailer captions', 'Native AOT', 'NAOT', 'PublishAot', 'self-contained', '\.NET SDK', 'WinUI', 'Windows App SDK', '\.appxsym')) {
+            if ($r11Joined -notmatch $expectedNeedle) {
+                throw "SelfTest 11 missing expected jargon failure matching '$expectedNeedle'. Actual:`n$r11Joined"
+            }
+        }
+        [System.IO.File]::WriteAllText((Join-Path $temp 'store\trailers\01-demo.en-US.vtt'), "WEBVTT`n`n00:00:00.000 --> 00:00:02.000`nDemo.`n", $utf8)
+
+        # 12. Implementation jargon in release notes rejected
+        & $writeListing (New-BaseListingObj)
+        [System.IO.File]::WriteAllText((Join-Path $temp 'store\release-notes\v1.0.0.txt'), "Added PerMonitorV2 DPI awareness and deterministic Native AOT builds with .appxsym symbols.`n", $utf8)
+        $r12 = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
+        $r12Joined = $r12.Errors -join "`n"
+        if ($r12.Passed -or $r12Joined -notmatch 'PerMonitorV2' -or $r12Joined -notmatch 'Native AOT' -or $r12Joined -notmatch '\.appxsym') {
+            throw "SelfTest 12 (implementation jargon in release notes) should fail. Actual:`n$r12Joined"
+        }
+        [System.IO.File]::WriteAllText((Join-Path $temp 'store\release-notes\v1.0.0.txt'), "Clean notes`n", $utf8)
+
+        # 13. Technical terms exempt in notesForCertification, minimumHardware, and recommendedHardware
+        $o = New-BaseListingObj
+        $o.notesForCertification = 'Requires runFullTrust. Test by running wlr --version. Published as self-contained Native AOT (NAOT, PublishAot) with .appxsym PDBs, PerMonitorV2, WinUI 3, Windows App SDK, and no .NET SDK.'
+        $o.listings['en-US'].minimumHardware = @('Windows 10 build 19041 (no .NET SDK or Windows App SDK required)')
+        $o.listings['en-US'].recommendedHardware = @('Windows 11 x64 or ARM64 for self-contained Native AOT runtime')
+        & $writeListing $o
+        $r13 = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
+        if (-not $r13.Passed) {
+            throw "SelfTest 13 (exempt technical fields) should pass: $($r13.Errors -join '; ')"
+        }
+
+        # 14. Domain allowlist honors MSIX/APPX/MSIXBundle while rejecting disallowed terms & non-allowlistable internals
+        $o = New-BaseListingObj
+        $o.listings['en-US'].description = 'Serve MSIX, APPX, and MSIXBundle packages directly from your build pipelines.'
+        $o.listings['en-US'].features = @('Supports MSIX, APPX, and MSIXBundle installers')
+        & $writeListing $o
+        $r14a = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
+        if (-not $r14a.Passed) {
+            throw "SelfTest 14a (default domain allowlist MSIX/APPX/MSIXBundle) should pass: $($r14a.Errors -join '; ')"
+        }
+        $r14b = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe -AllowedDomainTerms @()
+        if ($r14b.Passed -or ($r14b.Errors -join ' ') -notmatch 'MSIX') {
+            throw 'SelfTest 14b (empty allowlist should reject MSIX/APPX/MSIXBundle) should fail.'
+        }
+        $o.listings['en-US'].description = 'Serve MSIX packages with Native AOT speed.'
+        & $writeListing $o
+        $r14c = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe -AllowedDomainTerms @('MSIX', 'Native AOT')
+        if ($r14c.Passed -or ($r14c.Errors -join ' ') -notmatch 'Native AOT') {
+            throw 'SelfTest 14c (compilation internals must stay disallowed even if passed in allowlist) should fail.'
+        }
+
+        Write-Host 'Test-StoreListing.ps1 -SelfTest passed (14/14 scenarios).'
     }
     finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue

@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.7.0] - 2026-12-23
 
 ### Added
-- **Microsoft Store submission packaging & listing automation (`#6`, `#25`)**:
+- **Initial Microsoft Store release (`#6`, `#25`)**: Available on the Microsoft Store for Windows x64 and ARM64 (`winget install --id 9PPSMF6G2GCF --source msstore`) with high-DPI support, complete Windows 11 taskbar/tile icons, `wlr.exe` CLI alias, opt-in Startup Apps integration, and automatic DSC v3 discovery.
+- **WinGet `1.12.0` manifest & `1.28.0` REST Source support (`#22`)**: Upgrade WinGet manifest parsing/generation and REST source responses to the latest WinGet schemas (`1.12.0` / `1.28.0`), including `font` installer type support.
+- **Microsoft Store submission packaging & listing automation (`#6`, `#25`)** <!-- internal -->:
   - Add `PerMonitorV2` DPI awareness (`SetProcessDpiAwarenessContext`) to `WingetRedirector.Tray` and `WingetRedirector.Server` so MSIX packages pass Windows App Certification Kit (`OVERALL_RESULT=PASS` for `x64` and `arm64`).
   - Align `packaging/Package.appxmanifest.in` and `packaging/New-MsixPackage.ps1` with the Partner Center reservation (`56889Shmuelie.LocalRedirectorforWinGet`, `CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C`, publisher display name `Shmuelie`, display name `Local Redirector for WinGet`, Store ID `9PPSMF6G2GCF`) while preserving local dev signing (`-Sign`).
   - Expand `packaging/Assets/` with full `targetsize-{16,24,32,48,256}` standard, `altform-unplated`, and `altform-lightunplated` icons and add headless Microsoft Edge SVG rasterization fallback in `packaging/Generate-MsixAssets.ps1`.
@@ -18,24 +20,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Add source-controlled Store listing metadata (`store/listing.schema.json`, `store/listing.json`, `store/privacy-policy.txt`, `store/release-notes/v*.txt`), 7 Partner Center artwork PNGs (`packaging/New-StoreAssets.ps1`), 4 `1920x1080` desktop screenshots (`packaging/New-StoreScreenshots.ps1`), cross-PowerShell (PS 7 + Windows PowerShell 5.1) validation (`packaging/Test-StoreListing.ps1`), and delta submission bundling (`packaging/Build-StoreSubmissionBundle.ps1`).
   - Update `.github/workflows/ci.yml` and `.github/workflows/release.yml` with cross-PowerShell Store validation, `Verify-Msix.ps1`, `.msixupload` and delta `*-store-listing.zip` release assets, explicit artifact retention, and an optional gated `microsoft-store` (`microsoft/microsoft-store-apppublisher@v1.1` / `msstore publish`) job.
   - Add Microsoft Store install badge, link (`9PPSMF6G2GCF`), and `winget install --id 9PPSMF6G2GCF --source msstore` instructions to `README.md` and `docs/guides/getting-started.md`, and align `PRIVACY.md` with the Partner Center package family name and WinGet REST Source `1.28.0`.
-- **WinGet `1.12.0` manifest & `1.28.0` REST Source support (`#22`)**: Upgrade WinGet manifest parsing/generation and REST source responses to the latest WinGet schemas (`1.12.0` / `1.28.0`), including `font` installer type support.
 
 ### Changed
-- **DSC v3 hosting migration (`#20`)**: Migrate native DSC v3 resource hosting and schema generation to `Shmuelie.Dsc.Hosting` and `Shmuelie.Dsc.SchemaGen`, adding `--what-if`, persistent JSON-RPC 2.0 (`dsc rpc`), and `dsc manifest export`.
-- **Documentation site polish (`#24`)**: Align the DocFX GitHub Pages site (`docs/`) with the modern template style guide, social previews, canonical URLs, Web Share controls, and surfaced root `CHANGELOG.md`/`PRIVACY.md`.
+- **Microsoft DSC v3 enhancements (`#20`)**: Add `--what-if` support, persistent JSON-RPC 2.0 (`dsc rpc`), and `dsc manifest export` across native DSC v3 resources.
+  Migrated native DSC v3 resource hosting and schema generation to `Shmuelie.Dsc.Hosting` and `Shmuelie.Dsc.SchemaGen`.
+- **Documentation site polish (`#24`)** <!-- internal -->: Align the DocFX GitHub Pages site (`docs/`) with the modern template style guide, social previews, canonical URLs, Web Share controls, and surfaced root `CHANGELOG.md`/`PRIVACY.md`.
 
 ### Fixed
-- Fix release workflow secrets expression and `workflow_dispatch` tag checkout in `.github/workflows/release.yml` (`#18`).
+- Fix release workflow secrets expression and `workflow_dispatch` tag checkout in `.github/workflows/release.yml` (`#18`). <!-- internal -->
 
 ## [0.6.0] - 2026-12-22
 
 ### Added
-- **Graceful startup without HTTPS dev certificate & tray installation (`#10`)**: Starts in the system tray in a clear degraded (server stopped) state instead of crashing when no trusted localhost HTTPS certificate is installed, adds an **Install & Trust HTTPS Certificate** tray menu action (`dotnet dev-certs https --trust` with a self-contained `CertificateRequest` fallback for standalone ZIP/MSIX users without the .NET SDK) that starts Kestrel automatically once trusted, updates the tray tooltip live, and prints actionable guidance in `--console`/`--headless` mode.
+- **Graceful startup without HTTPS dev certificate & tray installation (`#10`)**: Starts in the system tray in a clear degraded (server stopped) state instead of crashing when no trusted localhost HTTPS certificate is installed, adds an **Install & Trust HTTPS Certificate** tray menu action (no extra runtimes required) that starts the HTTPS listener automatically once trusted, updates the tray tooltip live, and prints actionable guidance in `--console`/`--headless` mode.
+  Uses `dotnet dev-certs https --trust` when available with a `CertificateRequest` fallback for standalone ZIP and MSIX users without the .NET SDK.
 - **Azure Pipelines build filtering (`#11`, `#13`)**: Adds optional `BuildTags` (`tagFilters`), `BuildReasons` (`reasonFilter`), `BuildNumberPattern`/`BuildNumberRegex`, wildcard `Branch` glob matching (preserving `RequireBranchFilter`), `BuildResults` (`Succeeded`, `PartiallySucceeded`, `Failed`, `Canceled`), `RequiredStages` + `AllowStageWarnings` (verified via the ADO build timeline API), and artifact-presence eligibility skipping with bounded over-fetching and discovery cache-key isolation across `Packages`, `PipelineSources`, JSON Schema, and DSC v3 resources.
 - **Azure Artifacts feed & GitHub Releases filtering (`#12`)**: Adds `VersionPattern`, `ExcludeVersionPattern`, `VersionFilterRegex`, `PackageNamePattern`, and `ExcludedPackageIdentifiers` for `FeedPackages`/`FeedSources`, plus `ExcludeTagPattern`, `TagRegex`, `ReleaseNamePattern`, `TargetBranch` (`target_commitish`), `ExcludedPackageIdentifiers`, and bounded same-host HTTPS pagination in `GitHubReleasesClient` for `GitHubPackages`/`GitHubSources`, wired through validation, JSON Schema, and DSC v3 resources.
 - Product privacy policy (`PRIVACY.md`, published to GitHub Pages at `PRIVACY.html`) covering local credentials, metadata cache, log rotation, retention/deletion, and network disclosures.
 - MIT `LICENSE` file at repository root.
-- Automated `microsoft/winget-pkgs` update job (`winget`) in `.github/workflows/release.yml` for `Shmuelie.WinGetLocalRedirector` (gated when `WINGET_TOKEN` secret is configured), plus `winget install Shmuelie.WinGetLocalRedirector` documentation.
+- Automated `microsoft/winget-pkgs` update job (`winget`) in `.github/workflows/release.yml` for `Shmuelie.WinGetLocalRedirector` (gated when `WINGET_TOKEN` secret is configured), plus `winget install Shmuelie.WinGetLocalRedirector` documentation. <!-- internal -->
 
 ### Security
 - Upgrade `YamlDotNet` and `Vecc.YamlDotNet.Analyzers.StaticGenerator` to `18.1.2` to address `GHSA-r5w3-c3gf-w53h` (`CVE-2026-142212`).
@@ -51,8 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native **DSC v3 command-based resources** (`Shmuelie.WinGetLocalRedirector/{Config,Settings,Package,PipelineSource,FeedPackage,FeedSource}`) exposed via `wlr dsc <resource> <get|test|set|delete|export|schema>` with optional `ConfigPath` property, `JsonSchemaExporter` Draft 2020-12 schemas, process-safe atomic `appsettings.json` updates preserving unrelated sections, and stamped `*.dsc.resource.json` manifests in both MSIX packages (`wlr.exe`, auto-discovered by `Microsoft.Windows.Appx/Discover`) and standalone ZIP archives.
 
 ### Changed
-- Upgrade solution target framework (`net11.0-windows10.0.19041.0`), `global.json` SDK (`11.0.100`), Microsoft.AspNetCore/Extensions/Cryptography packages (`11.0.1`), and GitHub Actions workflows (`11.0.x`) to .NET 11.
-- Enable **Native AOT** (`<PublishAot>true</PublishAot>`) across `WingetRedirector.Server` and `WingetRedirector.Tray` (with `<IsAotCompatible>true</IsAotCompatible>` on `WingetRedirector.Core`):
+- Upgrade solution target framework (`net11.0-windows10.0.19041.0`), `global.json` SDK (`11.0.100`), Microsoft.AspNetCore/Extensions/Cryptography packages (`11.0.1`), and GitHub Actions workflows (`11.0.x`) to .NET 11. <!-- internal -->
+- Enable **Native AOT** (`<PublishAot>true</PublishAot>`) across `WingetRedirector.Server` and `WingetRedirector.Tray` (with `<IsAotCompatible>true</IsAotCompatible>` on `WingetRedirector.Core`) <!-- internal -->:
   - Replace the WinForms tray host (`NotifyIcon`, `ContextMenuStrip`, `Clipboard`, `MessageBox`, `Icon`) with pure Win32 P/Invoke (`CsWin32` + `Shell_NotifyIconW` `[LibraryImport]`) in `Win32TrayHost`.
   - Replace `Microsoft.TeamFoundationServer.Client` / `VssConnection` (`Newtonsoft.Json`) with a direct `HttpClient` + source-generated `System.Text.Json` ADO Builds/Artifacts REST client (`AdoArtifactClient` + `AdoJsonContext`).
   - Switch `System.Text.Json`, `YamlDotNet` (`Vecc.YamlDotNet.Analyzers.StaticGenerator` + `WinGetYamlStaticContext`), configuration binding (`EnableConfigurationBindingGenerator`), and Minimal APIs (`CreateSlimBuilder` + `EnableRequestDelegateGenerator`) to compile-time source generation.
