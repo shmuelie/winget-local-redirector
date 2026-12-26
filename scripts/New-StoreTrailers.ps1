@@ -213,7 +213,7 @@ try {
     New-CardImage -OutputPath $outroCard -BackgroundImage $heroBg `
         -Heading 'Install with WinGet' `
         -Subtitle 'winget install --id 9PPSMF6G2GCF --source msstore' `
-        -Badge 'NATIVE AOT  |  X64 & ARM64  |  DSC V3 READY'
+        -Badge 'FAST & LIGHTWEIGHT  |  X64 & ARM64  |  DSC V3 READY'
 
     $thumbPath = Join-Path $trailersDir '01-wlr-overview-thumbnail.png'
     New-CardImage -OutputPath $thumbPath -BackgroundImage $heroBg `
