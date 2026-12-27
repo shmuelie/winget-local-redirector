@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-26
+
+### Changed
+- **Deferred in-use Microsoft Store updates (`#28`, `#29`)**: Microsoft Store updates now defer while the app is running so background updates do not interrupt active local WinGet operations.
+  Hardened `packaging/Package.appxmanifest.in` with `uap17:UpdateWhileInUse=defer`, `uap10:TrustLevel=mediumIL`, and `uap10:RuntimeBehavior=packagedClassicApp`, and verified them in `packaging/Verify-Msix.ps1`.
+- **Refreshed Windows app icons (`#28`, `#29`)**: Regenerated taskbar, Start menu, and system-tray icons across Windows DPI scales for sharper rendering.
+  Consolidated icon and Store artwork generation into `scripts/New-StoreAssets.ps1` and regenerated MRT scale variants alongside `src/WingetRedirector.Server/Assets/app.ico`.
+- **Updated Microsoft Store listing, screenshots, and overview trailer (`#28`, `#29`, `#30`, `#31`)**: Refreshed Store copy, artwork, 6 desktop screenshots, and the captioned overview trailer for clearer user-facing guidance.
+- **Microsoft Store listing automation and validation (`#28`, `#29`, `#30`, `#31`)** <!-- internal -->:
+  - Migrated `store/listing.schema.json` and `store/listing.json` to the canonical Partner Center Draft 2020-12 schema and moved Store scripts (`New-StoreAssets.ps1`, `New-StoreScreenshots.ps1`, `New-StoreTrailers.ps1`, `New-StoreReleaseNotes.ps1`, `Test-StoreListing.ps1`, `Build-StoreSubmissionBundle.ps1`) under `scripts/`.
+  - Added true-delta submission bundling, Partner Center Submission API client (`scripts/Ci/Submit-MicrosoftStore.mjs`), cross-PowerShell UTF-8 parity checks, and hard-error implementation-jargon validation in `scripts/Test-StoreListing.ps1`.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added
@@ -116,7 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.4.0...v0.5.0

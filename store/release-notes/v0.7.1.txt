@@ -1,0 +1,6 @@
+Local Redirector for WinGet 0.7.1 - What's new
+
+Changes:
+- Deferred in-use Microsoft Store updates (#28, #29): Microsoft Store updates now defer while the app is running so background updates do not interrupt active local WinGet operations.
+- Refreshed Windows app icons (#28, #29): Regenerated taskbar, Start menu, and system-tray icons across Windows DPI scales for sharper rendering.
+- Updated Microsoft Store listing, screenshots, and overview trailer (#28, #29, #30, #31): Refreshed Store copy, artwork, 6 desktop screenshots, and the captioned overview trailer for clearer user-facing guidance.
