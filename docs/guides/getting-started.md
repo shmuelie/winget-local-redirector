@@ -32,7 +32,7 @@ winget install --id 9PPSMF6G2GCF --source msstore
 Installing from the Microsoft Store provides:
 - Microsoft-signed MSIX installs with automatic background updates (no self-signed certificate trust required).
 - The **`wlr.exe`** App Execution Alias on `PATH` (mapped to `WingetRedirector.Server.exe`).
-- An opt-in **Startup Apps** entry (`WingetRedirector.Tray.exe`, disabled by default; toggle in **Windows Settings → Apps → Startup**).
+- An opt-in **Startup Apps** entry (`WingetRedirector.Tray.exe`, disabled by default; toggle via the tray menu **Start with Windows**, `wlr startup enable|disable|status`, DSC `Shmuelie.WinGetLocalRedirector/Startup`, or **Windows Settings → Apps → Startup**).
 - Automatic DSC v3 resource discovery via `Microsoft.Windows.Appx/Discover`.
 
 ### WinGet (Community Repository)
@@ -61,7 +61,7 @@ Build and sign locally with:
 
 Installing the MSIX package provides:
 - The **`wlr.exe`** App Execution Alias on `PATH` (mapped to `WingetRedirector.Server.exe`).
-- An opt-in **Startup Apps** entry (`WingetRedirector.Tray.exe`, disabled by default; toggle in **Windows Settings → Apps → Startup**).
+- An opt-in **Startup Apps** entry (`WingetRedirector.Tray.exe`, disabled by default; toggle via the tray menu **Start with Windows**, `wlr startup enable|disable|status`, DSC `Shmuelie.WinGetLocalRedirector/Startup`, or **Windows Settings → Apps → Startup**).
 - Automatic DSC v3 resource discovery via `Microsoft.Windows.Appx/Discover`.
 
 ### From Source
