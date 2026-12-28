@@ -148,9 +148,12 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
 | `Shmuelie.WinGetLocalRedirector/NuGetSource` | Manage a single `NuGetSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/GitHubPackage` | Manage a single `GitHubPackages[]` entry (keyed by `PackageIdentifier`) | `get`, `test`, `set`, `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/GitHubSource` | Manage a single `GitHubSources[]` entry | `get`, `test`, `set`, `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/Startup` | Manage MSIX Windows auto-start (`WingetLocalRedirectorTray`) | `get`, `test`, `set`, `export`, `schema` |
 
 - **Discovery**: MSIX installs place `*.dsc.resource.json` at the package root (`wlr.exe`) for automatic discovery by DSC v3 (`Microsoft.Windows.Appx/Discover`). For standalone ZIP installs, add the extracted folder to `PATH` or `DSC_RESOURCE_PATH`.
-- **Optional `ConfigPath`**: Every resource defaults to `%APPDATA%\winget-local-redirector\appsettings.json` and accepts an optional `ConfigPath` property (or CLI `--config <path>`).
+- **Optional `ConfigPath`**: Every `appsettings.json` resource defaults to `%APPDATA%\winget-local-redirector\appsettings.json` and accepts an optional `ConfigPath` property (or CLI `--config <path>`).
+
+For MSIX-packaged installs, auto-start with Windows remains opt-in (`Enabled="false"`) and can also be toggled from the system tray menu (**Start with Windows**) or the CLI (`wlr startup status|enable|disable`).
 
 Example DSC v3 document (`redirector.dsc.yaml`):
 ```yaml

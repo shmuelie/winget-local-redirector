@@ -66,6 +66,14 @@ public static partial class Program
                 Console.Error);
         }
 
+        if (args.Length > 0 && args[0].Equals("startup", StringComparison.OrdinalIgnoreCase))
+        {
+            return StartupCommandRunner.Run(
+                args[1..],
+                Console.Out,
+                Console.Error);
+        }
+
         if (HasFlag(args, "--version"))
         {
             Console.WriteLine(AppVersion);
@@ -395,6 +403,7 @@ public static partial class Program
             WinGet Local Redirector v{AppVersion}
             Usage: WingetRedirector.Server.exe [options]
                    WingetRedirector.Server.exe source <add|remove|status> [options]
+                   WingetRedirector.Server.exe startup <status|enable|disable> [options]
                    WingetRedirector.Server.exe dsc <resource> <operation> [--config <path>] [--input <json>]
 
             Options:
@@ -409,11 +418,14 @@ public static partial class Program
             WinGet Source Management:
               source <add|remove|status>  Register, unregister, or inspect the local WinGet REST source
 
+            Windows Auto-Start (MSIX):
+              startup <status|enable|disable>  Inspect or toggle Windows auto-start for MSIX installs
+
             DSC v3 Resources:
-              dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,
+              dsc <resource> <op>     Manage settings via DSC v3 (config, settings, package,
                                       pipeline-source, feed-package, feed-source, nuget-package,
-                                      nuget-source, github-package, github-source); supports --what-if,
-                                      --config, --input
+                                      nuget-source, github-package, github-source, startup);
+                                      supports --what-if, --config, --input
               dsc rpc                 Start persistent DSC v3 JSON-RPC 2.0 server over stdio
               dsc manifest <cmd>      List, print, or export *.dsc.resource.json manifests
             """);

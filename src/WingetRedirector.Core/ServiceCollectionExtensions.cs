@@ -17,6 +17,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<IValidateOptions<RedirectorOptions>, RedirectorOptionsValidator>();
         services.TryAddSingleton<IParentWindowProvider, ConsoleParentWindowProvider>();
+        services.TryAddSingleton<IStartupTaskService, WindowsStartupTaskService>();
+        services.TryAddSingleton<ISettingsUriLauncher, ShellSettingsUriLauncher>();
         services.AddSingleton<IAdoTokenProvider, BrokerAdoTokenProvider>();
         services.AddSingleton<IAdoArtifactClient, AdoArtifactClient>();
         services.AddSingleton<IAdoFeedClient, AdoFeedClient>();

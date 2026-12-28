@@ -682,3 +682,22 @@ public sealed partial class DscNuGetSourceResource
     public bool? IncludeUnlisted { get; set; }
     public bool? TrustManifestHashes { get; set; }
 }
+
+[DscResourceSchema(
+    Title = "WinGet Local Redirector Startup",
+    Description = "Manages automatic startup with Windows via the MSIX StartupTask (WingetLocalRedirectorTray).")]
+public sealed partial class DscStartupResource
+{
+    [JsonPropertyName("_inDesiredState")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Indicates whether the resource instance is in the desired state.", ReadOnly = true)]
+    public bool? InDesiredState { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Desired auto-start state for the MSIX StartupTask.")]
+    public bool? Enabled { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Current Windows StartupTaskState (Enabled, Disabled, DisabledByUser, DisabledByPolicy, EnabledByPolicy, or Unpackaged).", ReadOnly = true)]
+    public AppStartupState? State { get; set; }
+}

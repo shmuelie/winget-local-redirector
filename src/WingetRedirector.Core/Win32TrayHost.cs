@@ -19,7 +19,8 @@ public sealed record TrayMenuItem(
     int Id,
     string? Text,
     bool IsEnabled = true,
-    bool IsSeparator = false);
+    bool IsSeparator = false,
+    bool IsChecked = false);
 
 public static partial class Win32Dialogs
 {
@@ -403,6 +404,11 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
             if (!item.IsEnabled)
             {
                 flags |= MENU_ITEM_FLAGS.MF_GRAYED;
+            }
+
+            if (item.IsChecked)
+            {
+                flags |= MENU_ITEM_FLAGS.MF_CHECKED;
             }
 
             _ = PInvoke.AppendMenu(hMenu, flags, (nuint)item.Id, item.Text);
