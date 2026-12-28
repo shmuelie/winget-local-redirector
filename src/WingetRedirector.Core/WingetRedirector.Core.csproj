@@ -43,13 +43,60 @@
     <PackageDownload Include="Microsoft.NETCore.App.Host.win-x86" Version="[$(DotnetAppHostVersion)]" />
   </ItemGroup>
 
+  <UsingTask TaskName="CompressAppHostTemplate"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceFile ParameterType="System.String" Required="true" />
+      <DestinationFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs">
+        <![CDATA[
+        Directory.CreateDirectory(Path.GetDirectoryName(DestinationFile)!);
+        byte[] raw = File.ReadAllBytes(SourceFile);
+        using (var outFs = new FileStream(DestinationFile, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var gz = new GZipStream(outFs, CompressionLevel.Optimal, leaveOpen: false))
+        {
+            gz.Write(raw, 0, raw.Length);
+        }
+        ]]>
+      </Code>
+    </Task>
+  </UsingTask>
+
   <ItemGroup>
-    <EmbeddedResource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-x64\$(DotnetAppHostVersion)\runtimes\win-x64\native\apphost.exe"
-                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x64.exe" />
-    <EmbeddedResource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-arm64\$(DotnetAppHostVersion)\runtimes\win-arm64\native\apphost.exe"
-                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-arm64.exe" />
-    <EmbeddedResource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-x86\$(DotnetAppHostVersion)\runtimes\win-x86\native\apphost.exe"
-                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x86.exe" />
+    <_DotnetAppHostSource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-x64\$(DotnetAppHostVersion)\runtimes\win-x64\native\apphost.exe"
+                          Rid="win-x64"
+                          DestFile="$(IntermediateOutputPath)apphost-win-x64.exe.gz"
+                          LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x64.exe.gz" />
+    <_DotnetAppHostSource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-arm64\$(DotnetAppHostVersion)\runtimes\win-arm64\native\apphost.exe"
+                          Rid="win-arm64"
+                          DestFile="$(IntermediateOutputPath)apphost-win-arm64.exe.gz"
+                          LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-arm64.exe.gz" />
+    <_DotnetAppHostSource Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.host.win-x86\$(DotnetAppHostVersion)\runtimes\win-x86\native\apphost.exe"
+                          Rid="win-x86"
+                          DestFile="$(IntermediateOutputPath)apphost-win-x86.exe.gz"
+                          LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x86.exe.gz" />
+  </ItemGroup>
+
+  <Target Name="CompressDotnetAppHostTemplates"
+          BeforeTargets="AssignTargetPaths;PrepareResourceNames;CoreCompile"
+          Inputs="@(_DotnetAppHostSource)"
+          Outputs="%(_DotnetAppHostSource.DestFile)">
+    <CompressAppHostTemplate SourceFile="%(_DotnetAppHostSource.Identity)"
+                             DestinationFile="%(_DotnetAppHostSource.DestFile)" />
+  </Target>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(IntermediateOutputPath)apphost-win-x64.exe.gz"
+                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x64.exe.gz" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)apphost-win-arm64.exe.gz"
+                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-arm64.exe.gz" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)apphost-win-x86.exe.gz"
+                      LogicalName="WingetRedirector.Core.NuGet.AppHosts.apphost-win-x86.exe.gz" />
   </ItemGroup>
 
 </Project>
