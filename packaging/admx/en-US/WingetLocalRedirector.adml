@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>WinGet Local Redirector Administrative Templates</displayName>
+  <description>Group Policy and Intune MDM policy settings for Local Redirector for WinGet (WinGet Local Redirector).</description>
+  <resources>
+    <stringTable>
+      <string id="Cat_WingetLocalRedirector">WinGet Local Redirector</string>
+      <string id="Cat_WingetLocalRedirector_Help">Centralized MDM and Group Policy settings for WinGet Local Redirector.</string>
+      <string id="Cat_Governance">Governance &amp; Lockdown</string>
+      <string id="Cat_Governance_Help">Control user configuration overrides, policy JSON file paths, and branch-filter enforcement.</string>
+      <string id="Cat_ServerSettings">Server &amp; Cache Settings</string>
+      <string id="Cat_ServerSettings_Help">Configure scalar Redirector settings such as SourceIdentifier, Port, DefaultOrganization, and cache limits.</string>
+      <string id="Cat_CatalogPolicies">Catalog Policies (JSON)</string>
+      <string id="Cat_CatalogPolicies_Help">Deploy structured package and source catalogs via registry JSON values. For large catalogs, prefer %ProgramData%\winget-local-redirector\appsettings.json or PolicyConfigPath.</string>
+
+      <string id="Pol_AllowUserConfig">Allow user scalar configuration overrides</string>
+      <string id="Pol_AllowUserConfig_Help">When disabled, user scalar overrides in %APPDATA%\winget-local-redirector\appsettings.json, environment variables, and CLI arguments are ignored in favor of policy settings and defaults.</string>
+      <string id="Pol_AllowUserSources">Allow user-defined packages and sources</string>
+      <string id="Pol_AllowUserSources_Help">When disabled, user-defined Packages, PipelineSources, FeedPackages, FeedSources, NuGetPackages, NuGetSources, GitHubPackages, and GitHubSources are ignored so only policy-managed catalogs are served.</string>
+      <string id="Pol_PolicyConfigPath">Policy JSON configuration file path</string>
+      <string id="Pol_PolicyConfigPath_Help">Absolute path to a machine-managed appsettings.json policy file overriding the default %ProgramData%\winget-local-redirector\appsettings.json location. If specified and missing or unreadable, startup fails closed.</string>
+      <string id="Pol_RequireBranchFilter">Require Branch filter on Azure Pipelines packages and sources</string>
+      <string id="Pol_RequireBranchFilter_Help">When enabled, every Packages and PipelineSources entry must specify a Branch filter.</string>
+
+      <string id="Pol_SourceIdentifier">WinGet source identifier</string>
+      <string id="Pol_SourceIdentifier_Help">Enforces Redirector:SourceIdentifier (minimum 3 characters).</string>
+      <string id="Pol_Port">Loopback HTTPS listen port</string>
+      <string id="Pol_Port_Help">Enforces Redirector:Port (1-65535) for loopback HTTPS Kestrel binding.</string>
+      <string id="Pol_DefaultOrganization">Default Azure DevOps organization URI</string>
+      <string id="Pol_DefaultOrganization_Help">Enforces Redirector:DefaultOrganization (must be a valid HTTPS URI, e.g., https://dev.azure.com/myorg/).</string>
+      <string id="Pol_DefaultTenantId">Default Microsoft Entra tenant ID</string>
+      <string id="Pol_DefaultTenantId_Help">Enforces Redirector:DefaultTenantId (tenant GUID, domain, or 'organizations').</string>
+      <string id="Pol_BuildsPerPackage">Default builds/versions per package</string>
+      <string id="Pol_BuildsPerPackage_Help">Enforces Redirector:BuildsPerPackage (minimum 1).</string>
+      <string id="Pol_MetadataCacheTtlSeconds">Metadata cache TTL (seconds)</string>
+      <string id="Pol_MetadataCacheTtlSeconds_Help">Enforces Redirector:MetadataCacheTtlSeconds (0 or greater).</string>
+      <string id="Pol_MaxInspectedCacheEntries">Maximum inspected metadata cache entries</string>
+      <string id="Pol_MaxInspectedCacheEntries_Help">Enforces Redirector:MaxInspectedCacheEntries (minimum 1).</string>
+      <string id="Pol_CallerHeaderSecret">Caller header secret</string>
+      <string id="Pol_CallerHeaderSecret_Help">Enforces Redirector:CallerHeaderSecret required in the Windows-Package-Manager header and used to HMAC-sign artifact download URLs.</string>
+      <string id="Pol_MetadataCachePath">Metadata cache file path</string>
+      <string id="Pol_MetadataCachePath_Help">Enforces Redirector:MetadataCachePath (environment variables such as %LOCALAPPDATA% are expanded).</string>
+
+      <string id="Pol_ConfigJson">Unified Redirector configuration JSON</string>
+      <string id="Pol_ConfigJson_Help">JSON object containing Redirector settings and collections (either direct Redirector properties or wrapped in a top-level Redirector property).</string>
+      <string id="Pol_PackagesJson">Azure Pipelines Packages JSON array</string>
+      <string id="Pol_PackagesJson_Help">JSON array of PackageMappingConfig entries merged into Redirector:Packages (policy wins on matching PackageIdentifier).</string>
+      <string id="Pol_PipelineSourcesJson">Azure Pipelines PipelineSources JSON array</string>
+      <string id="Pol_PipelineSourcesJson_Help">JSON array of PipelineSourceConfig entries merged into Redirector:PipelineSources.</string>
+      <string id="Pol_FeedPackagesJson">Azure Artifacts FeedPackages JSON array</string>
+      <string id="Pol_FeedPackagesJson_Help">JSON array of FeedPackageConfig entries merged into Redirector:FeedPackages.</string>
+      <string id="Pol_FeedSourcesJson">Azure Artifacts FeedSources JSON array</string>
+      <string id="Pol_FeedSourcesJson_Help">JSON array of FeedSourceConfig entries merged into Redirector:FeedSources.</string>
+      <string id="Pol_NuGetPackagesJson">NuGet v3 NuGetPackages JSON array</string>
+      <string id="Pol_NuGetPackagesJson_Help">JSON array of NuGetPackageConfig entries merged into Redirector:NuGetPackages.</string>
+      <string id="Pol_NuGetSourcesJson">NuGet v3 NuGetSources JSON array</string>
+      <string id="Pol_NuGetSourcesJson_Help">JSON array of NuGetSourceConfig entries merged into Redirector:NuGetSources.</string>
+      <string id="Pol_GitHubPackagesJson">GitHub Releases GitHubPackages JSON array</string>
+      <string id="Pol_GitHubPackagesJson_Help">JSON array of GitHubPackageConfig entries merged into Redirector:GitHubPackages.</string>
+      <string id="Pol_GitHubSourcesJson">GitHub Releases GitHubSources JSON array</string>
+      <string id="Pol_GitHubSourcesJson_Help">JSON array of GitHubSourceConfig entries merged into Redirector:GitHubSources.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="Pres_PolicyConfigPath">
+        <textBox refId="PolicyConfigPath_Text"><label>Policy JSON file path:</label></textBox>
+      </presentation>
+      <presentation id="Pres_SourceIdentifier">
+        <textBox refId="SourceIdentifier_Text"><label>SourceIdentifier:</label></textBox>
+      </presentation>
+      <presentation id="Pres_Port">
+        <decimalTextBox refId="Port_Number" defaultValue="50443">HTTPS Port (1-65535):</decimalTextBox>
+      </presentation>
+      <presentation id="Pres_DefaultOrganization">
+        <textBox refId="DefaultOrganization_Text"><label>DefaultOrganization (HTTPS URI):</label></textBox>
+      </presentation>
+      <presentation id="Pres_DefaultTenantId">
+        <textBox refId="DefaultTenantId_Text"><label>DefaultTenantId:</label></textBox>
+      </presentation>
+      <presentation id="Pres_BuildsPerPackage">
+        <decimalTextBox refId="BuildsPerPackage_Number" defaultValue="5">BuildsPerPackage:</decimalTextBox>
+      </presentation>
+      <presentation id="Pres_MetadataCacheTtlSeconds">
+        <decimalTextBox refId="MetadataCacheTtlSeconds_Number" defaultValue="300">MetadataCacheTtlSeconds:</decimalTextBox>
+      </presentation>
+      <presentation id="Pres_MaxInspectedCacheEntries">
+        <decimalTextBox refId="MaxInspectedCacheEntries_Number" defaultValue="500">MaxInspectedCacheEntries:</decimalTextBox>
+      </presentation>
+      <presentation id="Pres_CallerHeaderSecret">
+        <textBox refId="CallerHeaderSecret_Text"><label>CallerHeaderSecret:</label></textBox>
+      </presentation>
+      <presentation id="Pres_MetadataCachePath">
+        <textBox refId="MetadataCachePath_Text"><label>MetadataCachePath:</label></textBox>
+      </presentation>
+      <presentation id="Pres_ConfigJson">
+        <textBox refId="ConfigJson_Text"><label>ConfigJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_PackagesJson">
+        <textBox refId="PackagesJson_Text"><label>PackagesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_PipelineSourcesJson">
+        <textBox refId="PipelineSourcesJson_Text"><label>PipelineSourcesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_FeedPackagesJson">
+        <textBox refId="FeedPackagesJson_Text"><label>FeedPackagesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_FeedSourcesJson">
+        <textBox refId="FeedSourcesJson_Text"><label>FeedSourcesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_NuGetPackagesJson">
+        <textBox refId="NuGetPackagesJson_Text"><label>NuGetPackagesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_NuGetSourcesJson">
+        <textBox refId="NuGetSourcesJson_Text"><label>NuGetSourcesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_GitHubPackagesJson">
+        <textBox refId="GitHubPackagesJson_Text"><label>GitHubPackagesJson:</label></textBox>
+      </presentation>
+      <presentation id="Pres_GitHubSourcesJson">
+        <textBox refId="GitHubSourcesJson_Text"><label>GitHubSourcesJson:</label></textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

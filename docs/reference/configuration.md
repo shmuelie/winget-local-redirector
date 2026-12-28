@@ -5,7 +5,7 @@ description: Complete appsettings.json configuration schema, options, and valida
 
 # Configuration Reference (`appsettings.json`)
 
-User configuration lives at `%APPDATA%\winget-local-redirector\appsettings.json` and hot-reloads automatically when saved.
+User configuration lives at `%APPDATA%\winget-local-redirector\appsettings.json` and hot-reloads automatically when saved. In enterprise-managed environments, Windows Policy Registry (`HKLM`/`HKCU\Software\Policies\Shmuelie\WingetLocalRedirector`) and `%ProgramData%\winget-local-redirector\appsettings.json` take precedence over user settings — see [Enterprise MDM & Group Policy](../guides/enterprise-mdm.md).
 
 ## JSON Schema (IDE IntelliSense & Validation)
 

@@ -12,5 +12,7 @@
   href: github-releases.md
 - name: DSC v3 Configuration
   href: dsc.md
+- name: Enterprise MDM & Group Policy
+  href: enterprise-mdm.md
 - name: Troubleshooting & Security
   href: troubleshooting.md

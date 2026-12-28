@@ -479,9 +479,33 @@ public static partial class Program
         });
         builder.WebHost.UseKestrelHttpsConfiguration();
 
+        PolicyEnforcementPostConfigureOptions? policyPostConfigure = null;
+        EffectivePolicyStatus initialPolicyStatus = EffectivePolicyStatus.None;
         if (configureBuilder is null)
         {
             builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
+
+            string? policyMachineJsonPath = PolicyConfigurationResolver.ResolvePolicyMachineJsonPath();
+            if (!string.IsNullOrWhiteSpace(policyMachineJsonPath))
+            {
+                // Attach with reloadOnChange so IOptionsMonitor<RedirectorOptions> triggers PostConfigure on edits.
+                builder.Configuration.AddJsonFile(policyMachineJsonPath, optional: true, reloadOnChange: true);
+            }
+
+            string bundledConfigPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+            policyPostConfigure = new PolicyEnforcementPostConfigureOptions(
+                bundledConfigPath: bundledConfigPath,
+                userConfigPath: DefaultUserConfigPath,
+                machineConfigPath: PolicyConfigurationResolver.DefaultMachineConfigPath);
+
+            // Eagerly evaluate policy layers (fail-closed on malformed/missing PolicyConfigPath) so Kestrel port and startup logs see enforced policy.
+            RedirectorOptions startupProbe = new();
+            builder.Configuration.GetSection(RedirectorOptions.SectionName).Bind(startupProbe);
+            policyPostConfigure.PostConfigure(null, startupProbe);
+            initialPolicyStatus = policyPostConfigure.LatestPolicyStatus;
+
+            builder.Services.AddSingleton<IPostConfigureOptions<RedirectorOptions>>(policyPostConfigure);
+            builder.Services.AddSingleton(policyPostConfigure);
         }
 
         if (suppressConsoleLogging)
@@ -519,15 +543,21 @@ public static partial class Program
         {
             ValidateKestrelEndpointsConfig(builder.Configuration);
 
-            string? effectiveUrls = builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)
-                ?? builder.Configuration[WebHostDefaults.ServerUrlsKey];
+            bool portEnforcedByPolicy = initialPolicyStatus.EnforcedPort.HasValue || !initialPolicyStatus.AllowUserConfig;
+            string? effectiveUrls = portEnforcedByPolicy
+                ? null
+                : builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)
+                    ?? builder.Configuration[WebHostDefaults.ServerUrlsKey];
             if (!string.IsNullOrWhiteSpace(effectiveUrls))
             {
                 ValidateLoopbackHttpsUrls(effectiveUrls);
             }
-            else if (!builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
+            else if (portEnforcedByPolicy || !builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
             {
-                int port = builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443;
+                int port = initialPolicyStatus.EnforcedPort
+                    ?? (initialPolicyStatus.AllowUserConfig
+                        ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443
+                        : 50443);
                 HttpsCertificateManager certMgr = certificateManager ?? new HttpsCertificateManager();
                 X509Certificate2? devCert = certMgr.FindAspNetDevCertificate(out _);
                 builder.WebHost.ConfigureKestrel(kestrel =>
@@ -561,6 +591,15 @@ public static partial class Program
         WebApplication app = builder.Build();
         if (configureBuilder is null)
         {
+            if (initialPolicyStatus.IsPolicyActive)
+            {
+                app.Logger.LogInformation(
+                    "Enterprise MDM/Group Policy active (layers: {Layers}; AllowUserConfig={AllowUserConfig}, AllowUserSources={AllowUserSources}).",
+                    string.Join(", ", initialPolicyStatus.ActiveLayers),
+                    initialPolicyStatus.AllowUserConfig,
+                    initialPolicyStatus.AllowUserSources);
+            }
+
             app.Lifetime.ApplicationStarted.Register(() =>
             {
                 IServerAddressesFeature? addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();

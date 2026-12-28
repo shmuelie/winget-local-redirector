@@ -94,4 +94,4 @@ wlr dsc manifest print --resource package --transport both
 wlr dsc manifest export --dir .\manifests --transport both
 ```
 
-Every resource also supports an optional `ConfigPath` property (defaulting to `%APPDATA%\winget-local-redirector\appsettings.json`) for targeting non-default configuration files.
+Every resource also supports an optional `ConfigPath` property (defaulting to `%APPDATA%\winget-local-redirector\appsettings.json`) for targeting non-default configuration files. When enterprise MDM or Group Policy settings are present in `HKLM`/`HKCU\Software\Policies\Shmuelie\WingetLocalRedirector` or `%ProgramData%\winget-local-redirector\appsettings.json`, DSC continues managing only the target JSON file and policy layers take runtime precedence (see [Enterprise MDM & Group Policy](enterprise-mdm.md)).

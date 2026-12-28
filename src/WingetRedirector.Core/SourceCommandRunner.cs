@@ -12,19 +12,32 @@ public static class SourceCommandRunner
         string defaultConfigPath,
         TextWriter stdout,
         TextWriter stderr,
-        IExternalProcessRunner? processRunner = null)
+        IExternalProcessRunner? processRunner = null,
+        IPolicyRegistryReader? policyRegistryReader = null,
+        string? machineConfigPath = null)
     {
-        return RunAsync(sourceArgs, defaultConfigPath, stdout, stderr, processRunner)
+        return RunAsync(sourceArgs, defaultConfigPath, stdout, stderr, processRunner, policyRegistryReader, machineConfigPath)
             .GetAwaiter()
             .GetResult();
     }
+
+    public static Task<int> RunAsync(
+        string[] sourceArgs,
+        string defaultConfigPath,
+        TextWriter stdout,
+        TextWriter stderr,
+        IExternalProcessRunner? processRunner = null,
+        CancellationToken cancellationToken = default)
+        => RunAsync(sourceArgs, defaultConfigPath, stdout, stderr, processRunner, policyRegistryReader: null, machineConfigPath: null, cancellationToken);
 
     public static async Task<int> RunAsync(
         string[] sourceArgs,
         string defaultConfigPath,
         TextWriter stdout,
         TextWriter stderr,
-        IExternalProcessRunner? processRunner = null,
+        IExternalProcessRunner? processRunner,
+        IPolicyRegistryReader? policyRegistryReader,
+        string? machineConfigPath = null,
         CancellationToken cancellationToken = default)
     {
         if (sourceArgs.Length == 0
@@ -115,7 +128,18 @@ public static class SourceCommandRunner
             string effectiveConfigPath = string.IsNullOrWhiteSpace(configOverride)
                 ? defaultConfigPath
                 : Environment.ExpandEnvironmentVariables(configOverride.Trim());
-            options = ConfigFileStore.Load(effectiveConfigPath).Options;
+            EffectiveConfigurationResult effective = PolicyConfigurationResolver.ResolveFromFiles(
+                userConfigPath: effectiveConfigPath,
+                bundledConfigPath: null,
+                machineConfigPath: machineConfigPath,
+                registryReader: policyRegistryReader,
+                validateResult: false);
+            options = effective.Options;
+        }
+        catch (PolicyConfigurationException ex)
+        {
+            stderr.WriteLine(ex.Message);
+            return DscHostExitCodes.InvalidInput;
         }
         catch (DscResourceInputException ex)
         {

@@ -274,6 +274,10 @@ jobs:
             # Remove standalone .appxsym from dist so GitHub Release assets stay concise (already inside .msixupload).
             Remove-Item -Path 'dist/*.appxsym' -Force -ErrorAction SilentlyContinue
 
+            # Bundle ADMX/ADML Administrative Templates for Intune custom ADMX / Active Directory GPO.
+            $admxZip = "dist/winget-local-redirector-v$version-admx.zip"
+            Compress-Archive -Path 'packaging/admx/*' -DestinationPath $admxZip -Force
+
             $certB64 = '${{ secrets.MSIX_SIGNING_CERT_BASE64 }}'
             $certPwd = '${{ secrets.MSIX_SIGNING_CERT_PASSWORD }}'
             if (-not [string]::IsNullOrWhiteSpace($certB64)) {

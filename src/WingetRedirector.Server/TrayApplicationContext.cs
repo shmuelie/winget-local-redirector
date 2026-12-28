@@ -20,7 +20,10 @@ internal sealed record TrayMenuState(
     bool SourceOperationInProgress,
     bool CertificateOperationInProgress,
     AppStartupState StartupState = AppStartupState.Unpackaged,
-    bool StartupOperationInProgress = false);
+    bool StartupOperationInProgress = false,
+    bool IsPolicyActive = false,
+    bool AllowUserConfig = true,
+    bool AllowUserSources = true);
 
 internal sealed record TrayCertificateTransitionResult(
     bool ServerStarted,
@@ -165,11 +168,14 @@ internal sealed class TrayApplicationContext : IDisposable
 
     internal static IReadOnlyList<TrayMenuItem> BuildMenuItems(TrayMenuState state)
     {
+        string policySuffix = state.IsPolicyActive
+            ? (!state.AllowUserConfig || !state.AllowUserSources ? " | MDM Policy (locked)" : " | MDM Policy")
+            : string.Empty;
         string statusText = state.ServerRunning
-            ? $"v{state.AppVersion} | {state.ServerUrl} | {state.PackageCount} pkg(s), {state.SourceCount} source(s) | {state.InspectedEntryCount} cached"
+            ? $"v{state.AppVersion} | {state.ServerUrl} | {state.PackageCount} pkg(s), {state.SourceCount} source(s) | {state.InspectedEntryCount} cached{policySuffix}"
             : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped)"
-                : $"v{state.AppVersion} | HTTPS certificate required (server stopped)";
+                ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped){policySuffix}"
+                : $"v{state.AppVersion} | HTTPS certificate required (server stopped){policySuffix}";
 
         List<TrayMenuItem> items =
         [
@@ -221,7 +227,11 @@ internal sealed class TrayApplicationContext : IDisposable
                 IsChecked: state.StartupState.IsEnabled()));
         }
 
-        items.Add(new TrayMenuItem(MenuOpenConfig, "Open User Config"));
+        bool userConfigFullyLocked = !state.AllowUserConfig && !state.AllowUserSources;
+        items.Add(new TrayMenuItem(
+            MenuOpenConfig,
+            userConfigFullyLocked ? "Open User Config (Locked by Policy)" : "Open User Config",
+            IsEnabled: !userConfigFullyLocked));
         items.Add(new TrayMenuItem(MenuOpenLogs, "Open Logs"));
         items.Add(new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"));
         items.Add(new TrayMenuItem(MenuClearCache, "Clear Metadata Cache"));
@@ -369,6 +379,8 @@ internal sealed class TrayApplicationContext : IDisposable
 
         RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = app.Services.GetRequiredService<IMetadataCache>();
+        EffectivePolicyStatus policyStatus = app.Services.GetService<PolicyEnforcementPostConfigureOptions>()?.LatestPolicyStatus
+            ?? EffectivePolicyStatus.None;
         int pkgCount = opts.Packages.Count + opts.FeedPackages.Count + opts.NuGetPackages.Count + opts.GitHubPackages.Count;
         int sourceCount = opts.PipelineSources.Count + opts.FeedSources.Count + opts.NuGetSources.Count + opts.GitHubSources.Count;
 
@@ -383,7 +395,10 @@ internal sealed class TrayApplicationContext : IDisposable
             SourceOperationInProgress: Volatile.Read(ref _sourceOpInProgress) != 0,
             CertificateOperationInProgress: Volatile.Read(ref _certOpInProgress) != 0,
             StartupState: startupState,
-            StartupOperationInProgress: Volatile.Read(ref _startupOpInProgress) != 0);
+            StartupOperationInProgress: Volatile.Read(ref _startupOpInProgress) != 0,
+            IsPolicyActive: policyStatus.IsPolicyActive,
+            AllowUserConfig: policyStatus.AllowUserConfig,
+            AllowUserSources: policyStatus.AllowUserSources);
 
         return BuildMenuItems(state);
     }
