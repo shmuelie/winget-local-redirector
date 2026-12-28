@@ -13,6 +13,7 @@ DispatchMessage
 EmptyClipboard
 GetAncestor
 GetConsoleWindow
+GetCurrentPackageFullName
 GetCursorPos
 GetExitCodeProcess
 GetMessage

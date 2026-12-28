@@ -407,17 +407,24 @@ public sealed class DscResourceTests : IDisposable
             Assert.False(schema["additionalProperties"]!.GetValue<bool>());
 
             JsonObject props = schema["properties"]!.AsObject();
-            Assert.True(props.ContainsKey("ConfigPath"));
             Assert.True(props.ContainsKey("_inDesiredState"));
 
-            if (resourceName is "settings" or "config")
+            if (resourceName == "startup")
             {
+                Assert.True(props.ContainsKey("Enabled"));
+                Assert.True(props.ContainsKey("State"));
+                Assert.True(props["State"]!["readOnly"]!.GetValue<bool>());
+            }
+            else if (resourceName is "settings" or "config")
+            {
+                Assert.True(props.ContainsKey("ConfigPath"));
                 JsonObject portSchema = props["Port"]!.AsObject();
                 Assert.Equal(1, portSchema["minimum"]!.GetValue<int>());
                 Assert.Equal(65535, portSchema["maximum"]!.GetValue<int>());
             }
             else
             {
+                Assert.True(props.ContainsKey("ConfigPath"));
                 Assert.True(props.ContainsKey("_exist"));
                 Assert.True(props["_exist"]!["default"]!.GetValue<bool>());
                 Assert.NotEmpty(schema["required"]!.AsArray());
