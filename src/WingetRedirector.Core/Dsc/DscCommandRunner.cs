@@ -17,6 +17,8 @@ public static class DscCommandRunner
         "pipeline-source",
         "feed-package",
         "feed-source",
+        "nuget-package",
+        "nuget-source",
         "github-package",
         "github-source",
     ];
@@ -51,6 +53,8 @@ public static class DscCommandRunner
             .AddResource(new PipelineSourceDscHandler(defaultConfigPath))
             .AddResource(new FeedPackageDscHandler(defaultConfigPath))
             .AddResource(new FeedSourceDscHandler(defaultConfigPath))
+            .AddResource(new NuGetPackageDscHandler(defaultConfigPath))
+            .AddResource(new NuGetSourceDscHandler(defaultConfigPath))
             .AddResource(new GitHubPackageDscHandler(defaultConfigPath))
             .AddResource(new GitHubSourceDscHandler(defaultConfigPath))
             .Build();
@@ -545,6 +549,8 @@ public static class DscCommandRunner
               pipeline-source   Shmuelie.WinGetLocalRedirector/PipelineSource
               feed-package      Shmuelie.WinGetLocalRedirector/FeedPackage
               feed-source       Shmuelie.WinGetLocalRedirector/FeedSource
+              nuget-package     Shmuelie.WinGetLocalRedirector/NuGetPackage
+              nuget-source      Shmuelie.WinGetLocalRedirector/NuGetSource
               github-package    Shmuelie.WinGetLocalRedirector/GitHubPackage
               github-source     Shmuelie.WinGetLocalRedirector/GitHubSource
 

@@ -105,6 +105,10 @@ Automatically discover packages from an Azure Artifacts feed:
 
 If an archive contains embedded WinGet YAML/JSON manifest files, they are automatically merged and validated.
 
+## NuGet `.NET` Tools (`DotnetTool`)
+
+NuGet `DotnetTool` packages (both classic `Version="1"` `any` packages and `.NET 10+` `Version="2"` pointer + `DotnetToolRidPackage` packages) on Azure Artifacts NuGet feeds are automatically detected in `FeedSources` and require no manual `Installers` entries in `FeedPackages`. See [NuGet Feeds & .NET Tools](nuget-feeds.md) for AppHost shims, runtime dependency proxying, and generic NuGet v3 feed configuration.
+
 ## Feed Filtering Options
 
 - `VersionPattern`: include only versions matching a glob (`2.*`, `*-rc.*`).

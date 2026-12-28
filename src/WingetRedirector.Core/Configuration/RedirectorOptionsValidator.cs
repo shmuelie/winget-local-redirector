@@ -256,6 +256,75 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             }
         }
 
+        for (int i = 0; i < options.NuGetPackages.Count; i++)
+        {
+            NuGetPackageConfig pkg = options.NuGetPackages[i];
+            string prefix = $"Redirector:NuGetPackages[{i}]";
+
+            if (string.IsNullOrWhiteSpace(pkg.PackageIdentifier))
+            {
+                failures.Add($"{prefix}:PackageIdentifier is required.");
+            }
+
+            if (string.IsNullOrWhiteSpace(pkg.NuGetPackageId))
+            {
+                failures.Add($"{prefix}:NuGetPackageId is required.");
+            }
+
+            if (!IsValidHttpsUri(pkg.ServiceIndexUrl))
+            {
+                failures.Add($"{prefix}:ServiceIndexUrl ('{pkg.ServiceIndexUrl}') must be a valid HTTPS URI.");
+            }
+
+            if (pkg.VersionsCount is <= 0)
+            {
+                failures.Add($"{prefix}:VersionsCount must be greater than 0 when specified.");
+            }
+
+            if (pkg.VersionSource == VersionSourceMode.BuildNumberRegex)
+            {
+                if (string.IsNullOrWhiteSpace(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex is required when VersionSource is BuildNumberRegex.");
+                }
+                else if (!IsValidRegex(pkg.VersionRegex))
+                {
+                    failures.Add($"{prefix}:VersionRegex ('{pkg.VersionRegex}') is not a valid regular expression.");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.VersionFilterRegex) && !IsValidRegex(pkg.VersionFilterRegex))
+            {
+                failures.Add($"{prefix}:VersionFilterRegex ('{pkg.VersionFilterRegex}') is not a valid regular expression.");
+            }
+        }
+
+        for (int i = 0; i < options.NuGetSources.Count; i++)
+        {
+            NuGetSourceConfig src = options.NuGetSources[i];
+            string prefix = $"Redirector:NuGetSources[{i}]";
+
+            if (!IsValidHttpsUri(src.ServiceIndexUrl))
+            {
+                failures.Add($"{prefix}:ServiceIndexUrl ('{src.ServiceIndexUrl}') must be a valid HTTPS URI.");
+            }
+
+            if (src.MaxPackages < 1)
+            {
+                failures.Add($"{prefix}:MaxPackages must be at least 1.");
+            }
+
+            if (src.VersionsCount is <= 0)
+            {
+                failures.Add($"{prefix}:VersionsCount must be greater than 0 when specified.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(src.VersionFilterRegex) && !IsValidRegex(src.VersionFilterRegex))
+            {
+                failures.Add($"{prefix}:VersionFilterRegex ('{src.VersionFilterRegex}') is not a valid regular expression.");
+            }
+        }
+
         for (int i = 0; i < options.GitHubPackages.Count; i++)
         {
             GitHubPackageConfig pkg = options.GitHubPackages[i];

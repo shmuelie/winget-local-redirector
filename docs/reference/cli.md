@@ -55,7 +55,7 @@ wlr source <add|remove|status> [options]
 wlr dsc <resource> <operation> [--config <path>] [--input <json>]
 ```
 
-- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `github-package`, `github-source`
+- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `nuget-package`, `nuget-source`, `github-package`, `github-source`
 - **Operations**: `get`, `test`, `set`, `delete`, `export`, `schema`
 
 ### DSC Exit Codes

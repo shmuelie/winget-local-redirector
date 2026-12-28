@@ -33,7 +33,8 @@ public sealed record FeedPackageMetadata(
     string? PackageUrl,
     string? ShortDescription,
     string? Description,
-    IReadOnlyList<string>? Tags);
+    IReadOnlyList<string>? Tags,
+    IReadOnlyList<string>? PackageTypes = null);
 
 public sealed record FeedArchiveFileEntry(
     string Path,

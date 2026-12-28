@@ -44,6 +44,8 @@ public sealed class AppSettingsSchemaTests
         AssertAllPublicPropertiesPresent(typeof(PipelineSourceConfig), redirector["properties"]!["PipelineSources"]!["items"]!.AsObject());
         AssertAllPublicPropertiesPresent(typeof(FeedPackageConfig), redirector["properties"]!["FeedPackages"]!["items"]!.AsObject());
         AssertAllPublicPropertiesPresent(typeof(FeedSourceConfig), redirector["properties"]!["FeedSources"]!["items"]!.AsObject());
+        AssertAllPublicPropertiesPresent(typeof(NuGetPackageConfig), redirector["properties"]!["NuGetPackages"]!["items"]!.AsObject());
+        AssertAllPublicPropertiesPresent(typeof(NuGetSourceConfig), redirector["properties"]!["NuGetSources"]!["items"]!.AsObject());
         AssertAllPublicPropertiesPresent(typeof(GitHubPackageConfig), redirector["properties"]!["GitHubPackages"]!["items"]!.AsObject());
         AssertAllPublicPropertiesPresent(typeof(GitHubSourceConfig), redirector["properties"]!["GitHubSources"]!["items"]!.AsObject());
         AssertAllPublicPropertiesPresent(

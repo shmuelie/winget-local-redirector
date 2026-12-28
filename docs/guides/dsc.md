@@ -1,11 +1,11 @@
 ---
 title: Declarative Configuration (DSC v3)
-description: Manage appsettings.json declaratively with the 8 native Shmuelie.WinGetLocalRedirector DSC v3 resources via dsc or winget configure.
+description: Manage appsettings.json declaratively with the 10 native Shmuelie.WinGetLocalRedirector DSC v3 resources via dsc or winget configure.
 ---
 
 # Declarative Configuration (DSC v3)
 
-WinGet Local Redirector ships **8 native DSC v3 resources** under the `Shmuelie.WinGetLocalRedirector` namespace, powered by [`Shmuelie.Dsc.Hosting`](https://github.com/shmuelie/Shmuelie.Dsc) and `Shmuelie.Dsc.SchemaGen`, so you can manage `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`.
+WinGet Local Redirector ships **10 native DSC v3 resources** under the `Shmuelie.WinGetLocalRedirector` namespace, powered by [`Shmuelie.Dsc.Hosting`](https://github.com/shmuelie/Shmuelie.Dsc) and `Shmuelie.Dsc.SchemaGen`, so you can manage `%APPDATA%\winget-local-redirector\appsettings.json` declaratively via `dsc` or `winget configure`.
 
 Because they are native command-based (and JSON-RPC 2.0) resources rather than legacy MOF scripts, they run in the invoking user's context, work under MSIX Desktop Bridge `%APPDATA%` redirection, preserve unrelated JSON keys (`$schema`, `Logging`, `Kestrel`), validate every change with `RedirectorOptionsValidator` before atomic save, support `--what-if` dry runs, and trigger live hot-reload in the running tray server.
 
@@ -19,13 +19,15 @@ Because they are native command-based (and JSON-RPC 2.0) resources rather than l
 | `Shmuelie.WinGetLocalRedirector/PipelineSource` | `PipelineSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/FeedPackage` | `FeedPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/FeedSource` | `FeedSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/NuGetPackage` | `NuGetPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
+| `Shmuelie.WinGetLocalRedirector/NuGetSource` | `NuGetSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/GitHubPackage` | `GitHubPackages[]` entry keyed by `PackageIdentifier` | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 | `Shmuelie.WinGetLocalRedirector/GitHubSource` | `GitHubSources[]` entry (composite key) | `get`, `test`, `set` (`--what-if`), `delete`, `export`, `schema` |
 
 ## Discovery
 
-- **MSIX Install**: All 8 `*.dsc.resource.json` manifests are generated via `wlr dsc manifest export` and packaged at the MSIX root pointing to `wlr.exe` (CLI transport by default for DSC 3.3+ compatibility), where DSC v3's `Microsoft.Windows.Appx/Discover` extension finds them automatically — no `PATH` edits required.
-- **Standalone ZIP**: All 8 manifests ship in the ZIP root pointing to `WingetRedirector.Server.exe`. Add the install folder to `PATH` or `DSC_RESOURCE_PATH`.
+- **MSIX Install**: All 10 `*.dsc.resource.json` manifests are generated via `wlr dsc manifest export` and packaged at the MSIX root pointing to `wlr.exe` (CLI transport by default for DSC 3.3+ compatibility), where DSC v3's `Microsoft.Windows.Appx/Discover` extension finds them automatically — no `PATH` edits required.
+- **Standalone ZIP**: All 10 manifests ship in the ZIP root pointing to `WingetRedirector.Server.exe`. Add the install folder to `PATH` or `DSC_RESOURCE_PATH`.
 - **Custom / JSON-RPC 2.0 Manifests (DSC 3.4+)**: Export manifests directly with `wlr dsc manifest export --dir <path> --transport both` (or `--bundle`) to opt into the persistent newline-delimited JSON-RPC 2.0 server (`wlr dsc rpc`).
 
 ## Example DSC v3 Configuration (`redirector.dsc.yaml`)

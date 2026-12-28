@@ -411,8 +411,9 @@ public static partial class Program
 
             DSC v3 Resources:
               dsc <resource> <op>     Manage appsettings.json via DSC v3 (config, settings, package,
-                                      pipeline-source, feed-package, feed-source, github-package,
-                                      github-source); supports --what-if, --config, --input
+                                      pipeline-source, feed-package, feed-source, nuget-package,
+                                      nuget-source, github-package, github-source); supports --what-if,
+                                      --config, --input
               dsc rpc                 Start persistent DSC v3 JSON-RPC 2.0 server over stdio
               dsc manifest <cmd>      List, print, or export *.dsc.resource.json manifests
             """);

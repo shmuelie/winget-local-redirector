@@ -24,5 +24,6 @@ All download endpoints support both `GET` and `HEAD`, stream directly from upstr
 | Method | Route | Provider |
 |---|---|---|
 | `GET`, `HEAD` | `/artifacts/{packageIdentifier}/{buildId}/{installerKey}` | Azure Pipelines build artifact files and synthesized deterministic `.zip` archives. |
-| `GET`, `HEAD` | `/feed-artifacts/{packageIdentifier}/{version}/{installerKey}` | Azure Artifacts feed archives, single extracted files, scoped sub-zips, and transcoded `.tgz` → `.zip` streams. |
+| `GET`, `HEAD` | `/feed-artifacts/{packageIdentifier}/{version}/{installerKey}` | Azure Artifacts feed archives, single extracted files, scoped sub-zips, synthesized `.NET` tool AppHost zips, and transcoded `.tgz` → `.zip` streams. |
+| `GET`, `HEAD` | `/nuget-artifacts/{packageIdentifier}/{version}/{installerKey}` | Generic NuGet v3 feed `.nupkg` archives, extracted files, and synthesized `.NET` tool AppHost zips. |
 | `GET`, `HEAD` | `/github-artifacts/{packageIdentifier}/{releaseTag}/{installerKey}` | GitHub Releases assets (authenticated via `GitHubTokenProvider` for private repositories). |

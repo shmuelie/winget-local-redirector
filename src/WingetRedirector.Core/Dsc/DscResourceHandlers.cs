@@ -309,6 +309,8 @@ internal sealed class ConfigDscHandler(string defaultConfigPath) : RedirectorDsc
             PipelineSources = options.PipelineSources,
             FeedPackages = options.FeedPackages,
             FeedSources = options.FeedSources,
+            NuGetPackages = options.NuGetPackages,
+            NuGetSources = options.NuGetSources,
             GitHubPackages = options.GitHubPackages,
             GitHubSources = options.GitHubSources,
         };
@@ -1036,6 +1038,126 @@ internal sealed class GitHubSourceDscHandler(string defaultConfigPath) : ListIte
         if (!string.IsNullOrWhiteSpace(input.TargetBranch))
         {
             obj["TargetBranch"] = input.TargetBranch;
+        }
+
+        return obj;
+    }
+}
+
+internal sealed class NuGetPackageDscHandler(string defaultConfigPath) : ListItemDscHandler<DscNuGetPackageResource, NuGetPackageConfig>(defaultConfigPath)
+{
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "NuGet", "WinGetLocalRedirector"];
+
+    public override string CommandName => "nuget-package";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/NuGetPackage";
+    public override string Description => "Manages a generic NuGet v3 package mapping in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
+    protected override string ArrayPropertyName => nameof(RedirectorOptions.NuGetPackages);
+    protected override JsonTypeInfo<DscNuGetPackageResource> DscTypeInfo => DscJsonContext.Default.DscNuGetPackageResource;
+    protected override JsonTypeInfo<NuGetPackageConfig> ItemTypeInfo => DscJsonContext.Default.NuGetPackageConfig;
+    protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PackageIdentifier" };
+
+    protected override List<NuGetPackageConfig> GetList(RedirectorOptions options) => options.NuGetPackages;
+    protected override bool? GetDesiredExist(DscNuGetPackageResource input) => input.Exist;
+
+    protected override void ValidateKey(DscNuGetPackageResource input)
+    {
+        if (string.IsNullOrWhiteSpace(input.PackageIdentifier))
+        {
+            throw new DscResourceInputException("Property 'PackageIdentifier' is required.");
+        }
+    }
+
+    protected override bool MatchesKey(NuGetPackageConfig item, DscNuGetPackageResource input)
+        => string.Equals(item.PackageIdentifier.Trim(), input.PackageIdentifier.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    protected override JsonObject BuildAbsentState(DscNuGetPackageResource input, string? configPath)
+    {
+        var obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(configPath))
+        {
+            obj["ConfigPath"] = configPath;
+        }
+
+        obj["_exist"] = false;
+        obj["PackageIdentifier"] = input.PackageIdentifier;
+        return obj;
+    }
+}
+
+internal sealed class NuGetSourceDscHandler(string defaultConfigPath) : ListItemDscHandler<DscNuGetSourceResource, NuGetSourceConfig>(defaultConfigPath)
+{
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "NuGet", "WinGetLocalRedirector"];
+
+    public override string CommandName => "nuget-source";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/NuGetSource";
+    public override string Description => "Manages a generic NuGet v3 auto-discovery source in WinGet Local Redirector appsettings.json.";
+    public override IReadOnlyList<string> Tags => ResourceTags;
+    protected override string ArrayPropertyName => nameof(RedirectorOptions.NuGetSources);
+    protected override JsonTypeInfo<DscNuGetSourceResource> DscTypeInfo => DscJsonContext.Default.DscNuGetSourceResource;
+    protected override JsonTypeInfo<NuGetSourceConfig> ItemTypeInfo => DscJsonContext.Default.NuGetSourceConfig;
+    protected override IReadOnlySet<string> IdentityKeyProperties { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "ServiceIndexUrl",
+        "PackageNameQuery",
+        "PackageNamePattern",
+        "VersionPattern",
+        "ExcludeVersionPattern",
+        "VersionFilterRegex",
+    };
+
+    protected override List<NuGetSourceConfig> GetList(RedirectorOptions options) => options.NuGetSources;
+    protected override bool? GetDesiredExist(DscNuGetSourceResource input) => input.Exist;
+
+    protected override void ValidateKey(DscNuGetSourceResource input)
+    {
+        if (string.IsNullOrWhiteSpace(input.ServiceIndexUrl))
+        {
+            throw new DscResourceInputException("Property 'ServiceIndexUrl' is required.");
+        }
+    }
+
+    protected override bool MatchesKey(NuGetSourceConfig item, DscNuGetSourceResource input)
+        => DscJsonHelpers.EqualsOrgIgnoreCase(item.ServiceIndexUrl, input.ServiceIndexUrl)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.PackageNameQuery, input.PackageNameQuery)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.PackageNamePattern, input.PackageNamePattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.VersionPattern, input.VersionPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.ExcludeVersionPattern, input.ExcludeVersionPattern)
+            && DscJsonHelpers.EqualsOptionalIgnoreCase(item.VersionFilterRegex, input.VersionFilterRegex);
+
+    protected override JsonObject BuildAbsentState(DscNuGetSourceResource input, string? configPath)
+    {
+        var obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(configPath))
+        {
+            obj["ConfigPath"] = configPath;
+        }
+
+        obj["_exist"] = false;
+        obj["ServiceIndexUrl"] = input.ServiceIndexUrl;
+        if (!string.IsNullOrWhiteSpace(input.PackageNameQuery))
+        {
+            obj["PackageNameQuery"] = input.PackageNameQuery;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.PackageNamePattern))
+        {
+            obj["PackageNamePattern"] = input.PackageNamePattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.VersionPattern))
+        {
+            obj["VersionPattern"] = input.VersionPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.ExcludeVersionPattern))
+        {
+            obj["ExcludeVersionPattern"] = input.ExcludeVersionPattern;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.VersionFilterRegex))
+        {
+            obj["VersionFilterRegex"] = input.VersionFilterRegex;
         }
 
         return obj;

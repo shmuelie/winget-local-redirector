@@ -238,6 +238,15 @@ internal static class FeedArchiveHelper
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
+            List<string>? packageTypes = metadata
+                .Elements().FirstOrDefault(e => e.Name.LocalName == "packageTypes")
+                ?.Elements().Where(e => e.Name.LocalName == "packageType")
+                .Select(e => e.Attribute("name")?.Value?.Trim())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             return new FeedPackageMetadata(
                 PackageName: title,
                 Publisher: authors,
@@ -246,7 +255,8 @@ internal static class FeedArchiveHelper
                 PackageUrl: projectUrl,
                 ShortDescription: summary,
                 Description: description,
-                Tags: tags is { Count: > 0 } ? tags : null);
+                Tags: tags is { Count: > 0 } ? tags : null,
+                PackageTypes: packageTypes is { Count: > 0 } ? packageTypes : null);
         }
         catch
         {
