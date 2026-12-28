@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Text;
 
 namespace WingetRedirector.Core.NuGet;
@@ -57,12 +58,13 @@ internal static class DotnetAppHostBuilder
 
     private static (byte[] Template, int PlaceholderOffset) LoadTemplate(string normalizedArch)
     {
-        string resourceName = $"WingetRedirector.Core.NuGet.AppHosts.apphost-win-{normalizedArch}.exe";
+        string resourceName = $"WingetRedirector.Core.NuGet.AppHosts.apphost-win-{normalizedArch}.exe.gz";
         using Stream? stream = typeof(DotnetAppHostBuilder).Assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Embedded .NET AppHost template '{resourceName}' was not found.");
 
+        using var gz = new GZipStream(stream, CompressionMode.Decompress);
         using var ms = new MemoryStream();
-        stream.CopyTo(ms);
+        gz.CopyTo(ms);
         byte[] template = ms.ToArray();
 
         int offset = template.AsSpan().IndexOf(PlaceholderBytes);
