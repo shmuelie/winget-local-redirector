@@ -73,7 +73,7 @@ wlr startup <status|enable|disable> [options]
 wlr dsc <resource> <operation> [--config <path>] [--input <json>]
 ```
 
-- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `github-package`, `github-source`, `startup`
+- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `nuget-package`, `nuget-source`, `github-package`, `github-source`, `startup`
 - **Operations**: `get`, `test`, `set`, `delete`, `export`, `schema`
 
 ### DSC Exit Codes

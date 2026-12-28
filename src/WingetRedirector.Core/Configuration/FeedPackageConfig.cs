@@ -50,6 +50,8 @@ public sealed class FeedPackageConfig
 
     public FeedProtocol Protocol { get; set; } = FeedProtocol.Auto;
 
+    public string? TargetFramework { get; set; }
+
     public string? Channel { get; set; }
 
     public int? VersionsCount { get; set; }

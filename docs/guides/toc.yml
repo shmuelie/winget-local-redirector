@@ -6,6 +6,8 @@
   href: azure-pipelines.md
 - name: Azure Artifacts Feeds
   href: azure-artifacts-feeds.md
+- name: NuGet Feeds & .NET Tools
+  href: nuget-feeds.md
 - name: GitHub Releases
   href: github-releases.md
 - name: DSC v3 Configuration

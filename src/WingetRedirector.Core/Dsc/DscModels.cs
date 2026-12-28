@@ -122,6 +122,12 @@ public sealed partial class DscConfigResource
     [DscSchemaProperty(Description = "Auto-discovered Azure Artifacts feed sources.")]
     public List<FeedSourceConfig>? FeedSources { get; set; }
 
+    [DscSchemaProperty(Description = "Explicit generic NuGet v3 feed package mappings.")]
+    public List<NuGetPackageConfig>? NuGetPackages { get; set; }
+
+    [DscSchemaProperty(Description = "Auto-discovered generic NuGet v3 feed sources.")]
+    public List<NuGetSourceConfig>? NuGetSources { get; set; }
+
     [DscSchemaProperty(Description = "Explicit GitHub Releases package mappings.")]
     public List<GitHubPackageConfig>? GitHubPackages { get; set; }
 
@@ -329,6 +335,8 @@ public sealed partial class DscFeedPackageResource
 
     [DscSchemaProperty(Description = "Azure Artifacts feed protocol (Auto, NuGet, Npm, PyPi, or Cargo).")]
     public FeedProtocol? Protocol { get; set; }
+
+    public string? TargetFramework { get; set; }
 
     public string? Channel { get; set; }
 
@@ -561,6 +569,117 @@ public sealed partial class DscGitHubSourceResource
 
     public bool? IncludePrerelease { get; set; }
     public bool? IncludeDraft { get; set; }
+    public bool? TrustManifestHashes { get; set; }
+}
+
+[DscResourceSchema(
+    Title = "WinGet Local Redirector NuGet Package",
+    Description = "Manages an individual generic NuGet v3 feed package mapping in Redirector.NuGetPackages.")]
+public sealed partial class DscNuGetPackageResource
+{
+    [DscSchemaProperty(Description = "Optional path to appsettings.json. Defaults to %APPDATA%\\winget-local-redirector\\appsettings.json.")]
+    public string? ConfigPath { get; set; }
+
+    [JsonPropertyName("_exist")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Indicates whether the resource instance should exist.", DefaultJson = "true")]
+    public bool? Exist { get; set; }
+
+    [JsonPropertyName("_inDesiredState")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Indicates whether the resource instance is in the desired state.", ReadOnly = true)]
+    public bool? InDesiredState { get; set; }
+
+    [Required]
+    [DscSchemaProperty(Description = "Unique WinGet package identifier (e.g., Contoso.MyTool).")]
+    public string PackageIdentifier { get; set; } = string.Empty;
+
+    public string? PackageName { get; set; }
+    public string? Publisher { get; set; }
+    public string? License { get; set; }
+    public string? ShortDescription { get; set; }
+    public string? Description { get; set; }
+    public string? PackageUrl { get; set; }
+    public string? PublisherUrl { get; set; }
+    public string? LicenseUrl { get; set; }
+    public string? Moniker { get; set; }
+    public string? PackageLocale { get; set; }
+    public List<string>? Tags { get; set; }
+
+    [DscSchemaProperty(Description = "NuGet v3 service index HTTPS URI (defaults to https://api.nuget.org/v3/index.json).")]
+    public string? ServiceIndexUrl { get; set; }
+
+    [DscSchemaProperty(Description = "NuGet package ID on the NuGet v3 feed.")]
+    public string? NuGetPackageId { get; set; }
+
+    public string? TokenEnvironmentVariable { get; set; }
+    public string? UsernameEnvironmentVariable { get; set; }
+    public string? ApiKeyHeaderName { get; set; }
+    public bool? UseGhCliAuth { get; set; }
+    public string? TargetFramework { get; set; }
+    public string? Channel { get; set; }
+
+    [DscSchemaProperty(Minimum = 1)]
+    public int? VersionsCount { get; set; }
+
+    public string? VersionPattern { get; set; }
+    public string? ExcludeVersionPattern { get; set; }
+    public string? VersionFilterRegex { get; set; }
+    public bool? IncludePrerelease { get; set; }
+    public bool? IncludeUnlisted { get; set; }
+    public VersionSourceMode? VersionSource { get; set; }
+    public string? VersionRegex { get; set; }
+    public string? YamlManifestPath { get; set; }
+    public bool? TrustManifestHashes { get; set; }
+    public List<FeedInstallerMappingConfig>? Installers { get; set; }
+}
+
+[DscResourceSchema(
+    Title = "WinGet Local Redirector NuGet Source",
+    Description = "Manages an individual generic NuGet v3 feed auto-discovery source in Redirector.NuGetSources.")]
+public sealed partial class DscNuGetSourceResource
+{
+    [DscSchemaProperty(Description = "Optional path to appsettings.json. Defaults to %APPDATA%\\winget-local-redirector\\appsettings.json.")]
+    public string? ConfigPath { get; set; }
+
+    [JsonPropertyName("_exist")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Indicates whether the resource instance should exist.", DefaultJson = "true")]
+    public bool? Exist { get; set; }
+
+    [JsonPropertyName("_inDesiredState")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Indicates whether the resource instance is in the desired state.", ReadOnly = true)]
+    public bool? InDesiredState { get; set; }
+
+    [Required]
+    [DscSchemaProperty(Description = "NuGet v3 service index HTTPS URI (e.g., https://api.nuget.org/v3/index.json).")]
+    public string ServiceIndexUrl { get; set; } = string.Empty;
+
+    public string? TokenEnvironmentVariable { get; set; }
+    public string? UsernameEnvironmentVariable { get; set; }
+    public string? ApiKeyHeaderName { get; set; }
+    public bool? UseGhCliAuth { get; set; }
+    public string? PackageNameQuery { get; set; }
+    public string? PackageNamePattern { get; set; }
+    public string? PackageIdentifierPrefix { get; set; }
+    public List<string>? AllowedPackageIdentifiers { get; set; }
+    public List<string>? ExcludedPackageIdentifiers { get; set; }
+    public string? TargetFramework { get; set; }
+    public string? Channel { get; set; }
+
+    [DscSchemaProperty(Minimum = 1)]
+    public int? VersionsCount { get; set; }
+
+    public string? VersionPattern { get; set; }
+    public string? ExcludeVersionPattern { get; set; }
+    public string? VersionFilterRegex { get; set; }
+
+    [DscSchemaProperty(Minimum = 1)]
+    public int? MaxPackages { get; set; }
+
+    public bool? IncludePrerelease { get; set; }
+    public bool? IncludeUnlisted { get; set; }
     public bool? TrustManifestHashes { get; set; }
 }
 

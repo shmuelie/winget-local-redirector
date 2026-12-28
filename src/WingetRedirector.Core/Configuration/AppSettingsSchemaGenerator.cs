@@ -26,6 +26,8 @@ public static class AppSettingsSchemaGenerator
         ["PipelineSources"] = "Auto-discovered multi-package Azure Pipelines manifest sources.",
         ["FeedPackages"] = "Explicit Azure Artifacts feed package mappings.",
         ["FeedSources"] = "Auto-discovered Azure Artifacts feed sources.",
+        ["NuGetPackages"] = "Explicit generic NuGet v3 feed package mappings (nuget.org, GitHub Packages, private NuGet v3 feeds).",
+        ["NuGetSources"] = "Auto-discovered generic NuGet v3 feed sources.",
         ["GitHubPackages"] = "Explicit GitHub Releases package mappings.",
         ["GitHubSources"] = "Auto-discovered GitHub Releases repository sources.",
         ["PackageIdentifier"] = "Unique WinGet package identifier (e.g., Contoso.MyApp).",
@@ -61,6 +63,11 @@ public static class AppSettingsSchemaGenerator
         ["Feed"] = "Azure Artifacts feed name (optionally with '@view' suffix).",
         ["FeedPackageName"] = "Package name inside the Azure Artifacts feed.",
         ["Protocol"] = "Azure Artifacts feed protocol (Auto, NuGet, Npm, PyPi, or Cargo).",
+        ["ServiceIndexUrl"] = "NuGet v3 service index HTTPS URI (for example https://api.nuget.org/v3/index.json).",
+        ["NuGetPackageId"] = "NuGet package ID on the NuGet v3 feed.",
+        ["UsernameEnvironmentVariable"] = "Optional environment variable name containing a NuGet feed username for HTTP Basic authentication.",
+        ["ApiKeyHeaderName"] = "Optional HTTP header name used to send the token environment variable value instead of Authorization.",
+        ["TargetFramework"] = "Optional preferred .NET Target Framework Moniker (for example 'net10.0') when a .NET tool package ships multiple TFMs.",
         ["VersionsCount"] = "Optional maximum number of feed versions to expose.",
         ["VersionPattern"] = "Optional glob include filter applied to feed version strings (for example '2.*').",
         ["ExcludeVersionPattern"] = "Optional glob exclusion filter applied to feed version strings.",
@@ -224,6 +231,7 @@ public static class AppSettingsSchemaGenerator
             case "DefaultOrganization":
             case "Organization":
             case "ApiBaseUrl":
+            case "ServiceIndexUrl":
                 obj["pattern"] = "^https://";
                 break;
             case "Repository":
@@ -269,6 +277,8 @@ public static class AppSettingsSchemaGenerator
             _ when type == typeof(PipelineSourceConfig) => ["Project", "DefinitionId", "ManifestArtifactName"],
             _ when type == typeof(FeedPackageConfig) => ["PackageIdentifier", "Feed", "FeedPackageName"],
             _ when type == typeof(FeedSourceConfig) => ["Feed"],
+            _ when type == typeof(NuGetPackageConfig) => ["PackageIdentifier", "NuGetPackageId"],
+            _ when type == typeof(NuGetSourceConfig) => ["ServiceIndexUrl"],
             _ when type == typeof(GitHubPackageConfig) => ["PackageIdentifier", "Repository"],
             _ when type == typeof(GitHubSourceConfig) => ["Repository"],
             _ when type == typeof(InstallerMappingConfig) => ["ArtifactName"],
@@ -315,6 +325,24 @@ public static class AppSettingsSchemaGenerator
         else if (type == typeof(FeedSourceConfig))
         {
             SetDefault(props, "Protocol", "Auto");
+            SetDefault(props, "MaxPackages", 25);
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeUnlisted", false);
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(NuGetPackageConfig))
+        {
+            SetDefault(props, "ServiceIndexUrl", "https://api.nuget.org/v3/index.json");
+            SetDefault(props, "UseGhCliAuth", true);
+            SetDefault(props, "IncludePrerelease", false);
+            SetDefault(props, "IncludeUnlisted", false);
+            SetDefault(props, "VersionSource", "PackageMetadata");
+            SetDefault(props, "TrustManifestHashes", true);
+        }
+        else if (type == typeof(NuGetSourceConfig))
+        {
+            SetDefault(props, "ServiceIndexUrl", "https://api.nuget.org/v3/index.json");
+            SetDefault(props, "UseGhCliAuth", true);
             SetDefault(props, "MaxPackages", 25);
             SetDefault(props, "IncludePrerelease", false);
             SetDefault(props, "IncludeUnlisted", false);

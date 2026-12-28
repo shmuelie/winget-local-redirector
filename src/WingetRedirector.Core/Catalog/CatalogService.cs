@@ -45,6 +45,12 @@ public interface ICatalogService
         string installerKey,
         CancellationToken cancellationToken = default);
 
+    Task<ArtifactDownloadPlan?> PrepareNuGetArtifactDownloadAsync(
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        CancellationToken cancellationToken = default);
+
     Task<ArtifactDownloadPlan?> PrepareGitHubArtifactDownloadAsync(
         string packageIdentifier,
         string releaseTag,
@@ -58,7 +64,9 @@ internal sealed class CatalogService(
     IMetadataCache metadataCache,
     CompositeInstallerInspector inspector,
     FeedCatalogService feedCatalog,
+    NuGetCatalogService nugetCatalog,
     GitHubCatalogService githubCatalog,
+    DotNetRuntimeCatalogService dotnetRuntimeCatalog,
     ILogger<CatalogService> logger) : ICatalogService
 {
     private static readonly IReadOnlyList<string> SupportedContractVersions = ["1.4.0", "1.6.0", "1.10.0", "1.12.0", "1.28.0"];
@@ -209,6 +217,30 @@ internal sealed class CatalogService(
 
         if (matches.Count < maxResults)
         {
+            List<ManifestSearchResponseItemDto> nugetMatches = await nugetCatalog
+                .SearchAsync(opts, request, maxResults - matches.Count, cancellationToken)
+                .ConfigureAwait(false);
+
+            HashSet<string> seenIdentifiers = matches
+                .Select(m => m.PackageIdentifier)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (ManifestSearchResponseItemDto nm in nugetMatches)
+            {
+                if (matches.Count >= maxResults)
+                {
+                    break;
+                }
+
+                if (seenIdentifiers.Add(nm.PackageIdentifier))
+                {
+                    matches.Add(nm);
+                }
+            }
+        }
+
+        if (matches.Count < maxResults)
+        {
             List<ManifestSearchResponseItemDto> githubMatches = await githubCatalog
                 .SearchAsync(opts, request, maxResults - matches.Count, cancellationToken)
                 .ConfigureAwait(false);
@@ -227,6 +259,30 @@ internal sealed class CatalogService(
                 if (seenIdentifiers.Add(gm.PackageIdentifier))
                 {
                     matches.Add(gm);
+                }
+            }
+        }
+
+        if (matches.Count < maxResults)
+        {
+            List<ManifestSearchResponseItemDto> runtimeMatches = await dotnetRuntimeCatalog
+                .SearchAsync(request, cancellationToken)
+                .ConfigureAwait(false);
+
+            HashSet<string> seenIdentifiers = matches
+                .Select(m => m.PackageIdentifier)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (ManifestSearchResponseItemDto rm in runtimeMatches)
+            {
+                if (matches.Count >= maxResults)
+                {
+                    break;
+                }
+
+                if (seenIdentifiers.Add(rm.PackageIdentifier))
+                {
+                    matches.Add(rm);
                 }
             }
         }
@@ -317,7 +373,7 @@ internal sealed class CatalogService(
     {
         RedirectorOptions opts = optionsMonitor.CurrentValue;
 
-        // Precedence: explicit Packages -> explicit FeedPackages -> explicit GitHubPackages -> PipelineSources -> FeedSources -> GitHubSources
+        // Precedence: explicit Packages -> explicit FeedPackages -> explicit NuGetPackages -> explicit GitHubPackages -> PipelineSources -> FeedSources -> NuGetSources -> GitHubSources -> proxied Microsoft.DotNet.* runtimes
         bool isExplicitPipeline = opts.Packages.Any(p => string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
         if (!isExplicitPipeline)
         {
@@ -325,6 +381,13 @@ internal sealed class CatalogService(
             if (isExplicitFeed)
             {
                 return await feedCatalog.GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            bool isExplicitNuGet = opts.NuGetPackages.Any(p => string.Equals(p.PackageIdentifier, packageIdentifier, StringComparison.OrdinalIgnoreCase));
+            if (isExplicitNuGet)
+            {
+                return await nugetCatalog.GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -349,8 +412,24 @@ internal sealed class CatalogService(
                 return feedManifest;
             }
 
-            return await githubCatalog
+            ManifestSingleResponseDto? nugetManifest = await nugetCatalog
                 .GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
+                .ConfigureAwait(false);
+            if (nugetManifest is not null)
+            {
+                return nugetManifest;
+            }
+
+            ManifestSingleResponseDto? githubManifest = await githubCatalog
+                .GetManifestAsync(opts, packageIdentifier, version, channel, baseUrl, cancellationToken)
+                .ConfigureAwait(false);
+            if (githubManifest is not null)
+            {
+                return githubManifest;
+            }
+
+            return await dotnetRuntimeCatalog
+                .GetManifestAsync(packageIdentifier, version, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -647,6 +726,13 @@ internal sealed class CatalogService(
         string installerKey,
         CancellationToken cancellationToken = default)
         => feedCatalog.PrepareArtifactDownloadAsync(optionsMonitor.CurrentValue, packageIdentifier, version, installerKey, cancellationToken);
+
+    public Task<ArtifactDownloadPlan?> PrepareNuGetArtifactDownloadAsync(
+        string packageIdentifier,
+        string version,
+        string installerKey,
+        CancellationToken cancellationToken = default)
+        => nugetCatalog.PrepareArtifactDownloadAsync(optionsMonitor.CurrentValue, packageIdentifier, version, installerKey, cancellationToken);
 
     public Task<ArtifactDownloadPlan?> PrepareGitHubArtifactDownloadAsync(
         string packageIdentifier,

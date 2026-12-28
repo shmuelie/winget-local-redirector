@@ -8,6 +8,7 @@ using WingetRedirector.Core.Cache;
 using WingetRedirector.Core.Configuration;
 using WingetRedirector.Core.Inspection;
 using WingetRedirector.Core.Models;
+using WingetRedirector.Core.NuGet;
 
 namespace WingetRedirector.Core.Catalog;
 
@@ -56,12 +57,15 @@ internal sealed class FeedCatalogService(
             ParsedWinGetYamlManifest? localYaml = LoadLocalYamlIfConfigured(pkg);
             ParsedWinGetYamlManifest? latestArchiveManifest = localYaml ?? await TryGetEmbeddedManifestAsync(org, pkg, latestVer, cancellationToken)
                 .ConfigureAwait(false);
+            DotnetToolPackageAnalysis? latestTool = (latestVer.Protocol == FeedProtocol.NuGet && pkg.Installers.Count == 0)
+                ? await AnalyzeDotnetToolCachedAsync(org, pkg, latestVer, latestFeedMeta, cancellationToken).ConfigureAwait(false)
+                : null;
 
             List<InspectedArtifactMetadata> cachedInspected = metadataCache
                 .GetInspectedForPrefix(BuildInspectionKeyPrefix(org, pkg))
                 .ToList();
 
-            if (!MatchesSearchCriteria(pkg, latestFeedMeta, latestArchiveManifest, cachedInspected, request))
+            if (!MatchesSearchCriteria(pkg, latestFeedMeta, latestArchiveManifest, latestTool, cachedInspected, request))
             {
                 continue;
             }
@@ -184,32 +188,56 @@ internal sealed class FeedCatalogService(
                 continue;
             }
 
-            List<ResolvedFeedInstaller> resolvedInstallers = await ResolveAndInspectInstallersAsync(
-                org,
-                pkg,
-                ver,
-                archiveManifest,
-                cancellationToken).ConfigureAwait(false);
+            FeedPackageMetadata? feedMeta = await GetMetadataCachedAsync(org, pkg, ver, cancellationToken)
+                .ConfigureAwait(false);
 
-            if (resolvedInstallers.Count == 0)
+            List<InstallerDto>? dotnetToolInstallers = null;
+            if (ver.Protocol == FeedProtocol.NuGet && pkg.Installers.Count == 0)
             {
-                continue;
+                dotnetToolInstallers = await TryResolveDotnetToolInstallerDtosAsync(
+                    org,
+                    pkg,
+                    ver,
+                    resolvedVersion,
+                    feedMeta,
+                    archiveManifest,
+                    baseUrl,
+                    opts.CallerHeaderSecret,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            List<InstallerDto> installerDtos;
+            string? firstName = null;
+            string? firstPub = null;
+            if (dotnetToolInstallers is { Count: > 0 })
+            {
+                installerDtos = dotnetToolInstallers;
+            }
+            else
+            {
+                List<ResolvedFeedInstaller> resolvedInstallers = await ResolveAndInspectInstallersAsync(
+                    org,
+                    pkg,
+                    ver,
+                    archiveManifest,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (resolvedInstallers.Count == 0)
+                {
+                    continue;
+                }
+
+                installerDtos = resolvedInstallers
+                    .Select(r => BuildInstallerDto(pkg, ver, resolvedVersion, r, baseUrl, opts.CallerHeaderSecret))
+                    .ToList();
+                firstName = resolvedInstallers.Select(r => r.Inspected.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+                firstPub = resolvedInstallers.Select(r => r.Inspected.Publisher).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
             }
 
             if (!seenVersions.Add(resolvedVersion))
             {
                 continue;
             }
-
-            FeedPackageMetadata? feedMeta = await GetMetadataCachedAsync(org, pkg, ver, cancellationToken)
-                .ConfigureAwait(false);
-
-            List<InstallerDto> installerDtos = resolvedInstallers
-                .Select(r => BuildInstallerDto(pkg, ver, resolvedVersion, r, baseUrl, opts.CallerHeaderSecret))
-                .ToList();
-
-            string? firstName = resolvedInstallers.Select(r => r.Inspected.PackageName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-            string? firstPub = resolvedInstallers.Select(r => r.Inspected.Publisher).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
 
             versionDtos.Add(new PackageVersionDto
             {
@@ -293,6 +321,30 @@ internal sealed class FeedCatalogService(
         if (matchedVersion is null)
         {
             return null;
+        }
+
+        if (matchedVersion.Protocol == FeedProtocol.NuGet && pkg.Installers.Count == 0)
+        {
+            FeedPackageMetadata? meta = await GetMetadataCachedAsync(org, pkg, matchedVersion, cancellationToken).ConfigureAwait(false);
+            DotnetToolPackageAnalysis tool = await AnalyzeDotnetToolCachedAsync(org, pkg, matchedVersion, meta, cancellationToken).ConfigureAwait(false);
+            DotnetToolResolvedTarget? toolTarget = tool.Targets.FirstOrDefault(t =>
+                string.Equals(t.TargetKey, installerKey, StringComparison.OrdinalIgnoreCase));
+            if (toolTarget is not null)
+            {
+                string toolCacheKey = BuildDotnetToolInspectionCacheKey(org, pkg, matchedVersion, toolTarget);
+                long? toolLen = metadataCache.TryGetInspectedMetadata(toolCacheKey, out InspectedArtifactMetadata? cachedTool) ? cachedTool?.SizeBytes : null;
+                List<DeterministicZipInput> toolInputs = DotnetToolPackageResolver.BuildZipInputs(
+                    toolTarget,
+                    async (srcPkgId, path, ct) =>
+                    {
+                        FeedPackageVersionInfo srcVer = CreateSiblingVersionInfo(matchedVersion, srcPkgId);
+                        return (await feedClient.OpenArchiveEntryStreamAsync(org, pkg.Project, pkg.Feed, srcVer, path, ct).ConfigureAwait(false)).Stream;
+                    });
+                return new ArtifactDownloadPlan(
+                    $"{pkg.PackageIdentifier}-{matchedVersion.NormalizedVersion}-{toolTarget.Architecture}.zip",
+                    toolLen,
+                    (dest, ct) => DeterministicZipBuilder.WriteDeterministicZipAsync(dest, toolInputs, ct));
+            }
         }
 
         List<FeedInstallerTarget> targets = await ResolveInstallerTargetsAsync(org, pkg, matchedVersion, cancellationToken)
@@ -492,17 +544,41 @@ internal sealed class FeedCatalogService(
                         TrustManifestHashes = source.TrustManifestHashes,
                     };
 
-                    // Filter out pure library packages that contain neither an embedded WinGet manifest nor a Windows binary/installer.
+                    // Filter out pure library packages (and standalone DotnetToolRidPackage sub-packages) that contain neither an embedded WinGet manifest, a DotnetTool, nor a Windows binary/installer.
+                    if (latestVer.Protocol == FeedProtocol.NuGet)
+                    {
+                        FeedPackageMetadata? latestMeta = await GetMetadataCachedAsync(org, synthetic, latestVer, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (DotnetToolInspector.IsDotnetToolRidPackage(latestMeta?.PackageTypes)
+                            && !DotnetToolInspector.HasPackageType(latestMeta?.PackageTypes, DotnetToolInspector.DotnetToolPackageType))
+                        {
+                            continue;
+                        }
+                    }
+
                     ParsedWinGetYamlManifest? embedded = await TryGetEmbeddedManifestAsync(org, synthetic, latestVer, cancellationToken)
                         .ConfigureAwait(false);
                     if (embedded is null)
                     {
-                        IReadOnlyList<FeedArchiveFileEntry> files = await ListArchiveFilesCachedAsync(org, synthetic, latestVer, cancellationToken)
-                            .ConfigureAwait(false);
-                        bool hasInstallable = files.Any(f => InstallableArchiveExtensions.Any(ext => f.Path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)));
-                        if (!hasInstallable)
+                        bool isDotnetTool = false;
+                        if (latestVer.Protocol == FeedProtocol.NuGet)
                         {
-                            continue;
+                            FeedPackageMetadata? latestMeta = await GetMetadataCachedAsync(org, synthetic, latestVer, cancellationToken)
+                                .ConfigureAwait(false);
+                            DotnetToolPackageAnalysis analysis = await AnalyzeDotnetToolCachedAsync(org, synthetic, latestVer, latestMeta, cancellationToken)
+                                .ConfigureAwait(false);
+                            isDotnetTool = analysis.IsDotnetTool && analysis.Targets.Count > 0;
+                        }
+
+                        if (!isDotnetTool)
+                        {
+                            IReadOnlyList<FeedArchiveFileEntry> files = await ListArchiveFilesCachedAsync(org, synthetic, latestVer, cancellationToken)
+                                .ConfigureAwait(false);
+                            bool hasInstallable = files.Any(f => InstallableArchiveExtensions.Any(ext => f.Path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)));
+                            if (!hasInstallable)
+                            {
+                                continue;
+                            }
                         }
                     }
                     else if (!string.IsNullOrWhiteSpace(embedded.PackageIdentifier))
@@ -1152,6 +1228,7 @@ internal sealed class FeedCatalogService(
         FeedPackageConfig pkg,
         FeedPackageMetadata? feedMeta,
         ParsedWinGetYamlManifest? yaml,
+        DotnetToolPackageAnalysis? tool,
         IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         ManifestSearchRequestDto request)
     {
@@ -1164,7 +1241,7 @@ internal sealed class FeedCatalogService(
         {
             foreach (SearchRequestPackageMatchFilterDto filter in request.Filters)
             {
-                if (!MatchesFilter(pkg, feedMeta, yaml, cachedInspected, filter))
+                if (!MatchesFilter(pkg, feedMeta, yaml, tool, cachedInspected, filter))
                 {
                     return false;
                 }
@@ -1173,17 +1250,17 @@ internal sealed class FeedCatalogService(
 
         if (request.Query is { KeyWord: { Length: > 0 } keyword })
         {
-            bool matchesQuery = MatchesAnyField(pkg, feedMeta, yaml, cachedInspected, keyword, request.Query.MatchType);
+            bool matchesQuery = MatchesAnyField(pkg, feedMeta, yaml, tool, cachedInspected, keyword, request.Query.MatchType);
             if (!matchesQuery && request.Inclusions is { Count: > 0 })
             {
-                matchesQuery = request.Inclusions.Any(inc => MatchesFilter(pkg, feedMeta, yaml, cachedInspected, inc));
+                matchesQuery = request.Inclusions.Any(inc => MatchesFilter(pkg, feedMeta, yaml, tool, cachedInspected, inc));
             }
             return matchesQuery;
         }
 
         if (request.Inclusions is { Count: > 0 })
         {
-            return request.Inclusions.Any(inc => MatchesFilter(pkg, feedMeta, yaml, cachedInspected, inc));
+            return request.Inclusions.Any(inc => MatchesFilter(pkg, feedMeta, yaml, tool, cachedInspected, inc));
         }
 
         return true;
@@ -1193,6 +1270,7 @@ internal sealed class FeedCatalogService(
         FeedPackageConfig pkg,
         FeedPackageMetadata? feedMeta,
         ParsedWinGetYamlManifest? yaml,
+        DotnetToolPackageAnalysis? tool,
         IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         SearchRequestPackageMatchFilterDto filter)
     {
@@ -1213,6 +1291,7 @@ internal sealed class FeedCatalogService(
             "tag" => (pkg.Tags ?? Enumerable.Empty<string?>()).Concat(yaml?.Tags ?? Enumerable.Empty<string?>()).Concat(feedMeta?.Tags ?? Enumerable.Empty<string?>()),
             "command" => pkg.Installers.SelectMany(i => i.Commands ?? [])
                 .Concat(yaml?.Installers.SelectMany(i => i.Commands ?? []) ?? [])
+                .Concat(tool?.CommandNames ?? Enumerable.Empty<string?>())
                 .Concat(pkg.Installers.SelectMany(i => i.NestedInstallerFiles ?? []).Select(f => f.PortableCommandAlias))
                 .Concat(cachedInspected.SelectMany(m => m.NestedInstallerFiles ?? []).Select(f => f.PortableCommandAlias)),
             "packagefamilyname" => pkg.Installers.Select(i => i.PackageFamilyName)
@@ -1237,6 +1316,7 @@ internal sealed class FeedCatalogService(
         FeedPackageConfig pkg,
         FeedPackageMetadata? feedMeta,
         ParsedWinGetYamlManifest? yaml,
+        DotnetToolPackageAnalysis? tool,
         IReadOnlyList<InspectedArtifactMetadata> cachedInspected,
         string keyword,
         string? matchType)
@@ -1254,6 +1334,7 @@ internal sealed class FeedCatalogService(
             .Concat(cachedInspected.Select(m => m.PackageName))
             .Concat(cachedInspected.Select(m => m.Publisher))
             .Concat(pkg.Tags ?? yaml?.Tags ?? feedMeta?.Tags ?? Enumerable.Empty<string?>())
+            .Concat(tool?.CommandNames ?? Enumerable.Empty<string?>())
             .Concat(pkg.Installers.SelectMany(i => i.Commands ?? []))
             .Concat(pkg.Installers.SelectMany(i => i.NestedInstallerFiles ?? []).Select(n => n.PortableCommandAlias));
 
@@ -1328,6 +1409,148 @@ internal sealed class FeedCatalogService(
     private sealed record FeedCatalogEntry(FeedPackageConfig Package);
     private sealed record MetadataCacheBox(FeedPackageMetadata? Value);
     private sealed record ManifestCacheBox(ParsedWinGetYamlManifest? Value);
+    private sealed record DotnetToolAnalysisBox(DotnetToolPackageAnalysis Value);
+
+    private async Task<DotnetToolPackageAnalysis> AnalyzeDotnetToolCachedAsync(
+        AdoOrgContext org,
+        FeedPackageConfig pkg,
+        FeedPackageVersionInfo versionInfo,
+        FeedPackageMetadata? meta,
+        CancellationToken cancellationToken)
+    {
+        string key = $"feed-dotnet-tool|{org.OrganizationUrl}|{pkg.Project ?? ""}|{pkg.Feed}|{pkg.FeedPackageName}|{versionInfo.NormalizedVersion}|{pkg.TargetFramework ?? ""}";
+        DotnetToolAnalysisBox box = await metadataCache.GetOrCreateArtifactMetadataAsync(
+            key,
+            async ct => new DotnetToolAnalysisBox(await DotnetToolPackageResolver.AnalyzeAsync(
+                $"{org.OrganizationUrl}|{pkg.Project ?? ""}|{pkg.Feed}",
+                pkg.FeedPackageName,
+                versionInfo.NormalizedVersion,
+                pkg.TargetFramework,
+                meta,
+                (pid, ver, c) =>
+                {
+                    FeedPackageVersionInfo vInfo = CreateSiblingVersionInfo(versionInfo, pid);
+                    string fKey = $"feed-files|{org.OrganizationUrl}|{pkg.Project ?? ""}|{pkg.Feed}|{vInfo.Protocol}|{pid}|{vInfo.NormalizedVersion}";
+                    return metadataCache.GetOrListFeedArchiveFilesAsync(
+                        fKey,
+                        ct2 => feedClient.ListArchiveFilesAsync(org, pkg.Project, pkg.Feed, vInfo, ct2),
+                        c);
+                },
+                async (pid, ver, path, c) =>
+                {
+                    FeedPackageVersionInfo vInfo = CreateSiblingVersionInfo(versionInfo, pid);
+                    await using AdoFileStreamResult res = await feedClient
+                        .OpenArchiveEntryStreamAsync(org, pkg.Project, pkg.Feed, vInfo, path, c)
+                        .ConfigureAwait(false);
+                    using var reader = new StreamReader(res.Stream, Encoding.UTF8);
+                    return await reader.ReadToEndAsync(c).ConfigureAwait(false);
+                },
+                logger,
+                ct).ConfigureAwait(false)),
+            cancellationToken).ConfigureAwait(false);
+        return box.Value;
+    }
+
+    private async Task<List<InstallerDto>?> TryResolveDotnetToolInstallerDtosAsync(
+        AdoOrgContext org,
+        FeedPackageConfig pkg,
+        FeedPackageVersionInfo ver,
+        string resolvedVersion,
+        FeedPackageMetadata? meta,
+        ParsedWinGetYamlManifest? archiveManifest,
+        string baseUrl,
+        string? callerHeaderSecret,
+        CancellationToken cancellationToken)
+    {
+        DotnetToolPackageAnalysis analysis = await AnalyzeDotnetToolCachedAsync(org, pkg, ver, meta, cancellationToken)
+            .ConfigureAwait(false);
+        if (!analysis.IsDotnetTool || analysis.Targets.Count == 0)
+        {
+            return null;
+        }
+
+        List<InstallerDto> dtos = [];
+        foreach (DotnetToolResolvedTarget target in analysis.Targets)
+        {
+            string cacheKey = BuildDotnetToolInspectionCacheKey(org, pkg, ver, target);
+            InspectedArtifactMetadata inspected = await metadataCache.GetOrComputeInspectedMetadataAsync(
+                cacheKey,
+                async ct =>
+                {
+                    List<DeterministicZipInput> inputs = DotnetToolPackageResolver.BuildZipInputs(
+                        target,
+                        async (srcPkgId, path, c) =>
+                        {
+                            FeedPackageVersionInfo srcVer = CreateSiblingVersionInfo(ver, srcPkgId);
+                            return (await feedClient.OpenArchiveEntryStreamAsync(org, pkg.Project, pkg.Feed, srcVer, path, c).ConfigureAwait(false)).Stream;
+                        });
+                    (string sha256, long size) = await DeterministicZipBuilder.ComputeHashAndSizeAsync(inputs, ct).ConfigureAwait(false);
+                    return new InspectedArtifactMetadata
+                    {
+                        InstallerSha256 = sha256,
+                        SizeBytes = size,
+                        InstallerType = "zip",
+                        NestedInstallerType = "portable",
+                        Architecture = target.Architecture,
+                        NestedInstallerFiles =
+                        [
+                            new NestedInstallerFileDto
+                            {
+                                RelativeFilePath = target.CommandExeFileName,
+                                PortableCommandAlias = target.CommandName,
+                            },
+                        ],
+                    };
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            string url = $"{baseUrl.TrimEnd('/')}/feed-artifacts/{Uri.EscapeDataString(pkg.PackageIdentifier)}/{Uri.EscapeDataString(resolvedVersion)}/{target.TargetKey}";
+            if (!string.IsNullOrEmpty(callerHeaderSecret))
+            {
+                long expires = DateTimeOffset.UtcNow.AddMinutes(15).ToUnixTimeSeconds();
+                string sig = ArtifactUrlSignature.SignFeed(callerHeaderSecret, pkg.PackageIdentifier, resolvedVersion, target.TargetKey, expires);
+                url = $"{url}?sig={sig}&exp={expires}";
+            }
+
+            YamlInstallerTemplate? yaml = archiveManifest?.Installers.FirstOrDefault(y =>
+                string.Equals(y.Architecture, target.Architecture, StringComparison.OrdinalIgnoreCase));
+
+            DependenciesDto? deps = yaml?.Dependencies
+                ?? (target.RuntimeDependencies.Count > 0
+                    ? new DependenciesDto { PackageDependencies = target.RuntimeDependencies.ToList() }
+                    : null);
+
+            dtos.Add(new InstallerDto
+            {
+                InstallerIdentifier = $"{target.Architecture}-zip-{target.TargetKey}",
+                InstallerSha256 = inspected.InstallerSha256,
+                InstallerUrl = url,
+                Architecture = target.Architecture,
+                InstallerType = "zip",
+                NestedInstallerType = "portable",
+                NestedInstallerFiles = yaml?.NestedInstallerFiles ?? inspected.NestedInstallerFiles,
+                Commands = yaml?.Commands ?? [target.CommandName],
+                Dependencies = deps,
+                ReleaseDate = ver.PublishDate?.ToString("yyyy-MM-dd"),
+                ArchiveBinariesDependOnPath = yaml?.ArchiveBinariesDependOnPath,
+                DesiredStateConfiguration = yaml?.DesiredStateConfiguration,
+            });
+        }
+
+        return dtos;
+    }
+
+    private static string BuildDotnetToolInspectionCacheKey(
+        AdoOrgContext org,
+        FeedPackageConfig pkg,
+        FeedPackageVersionInfo ver,
+        DotnetToolResolvedTarget target)
+        => $"{BuildInspectionKeyPrefix(org, pkg)}{ver.NormalizedVersion}|dotnettool|{target.TargetKey}";
+
+    private static FeedPackageVersionInfo CreateSiblingVersionInfo(FeedPackageVersionInfo parent, string siblingPackageId)
+        => string.Equals(parent.PackageName, siblingPackageId, StringComparison.OrdinalIgnoreCase)
+            ? parent
+            : parent with { PackageName = siblingPackageId, DownloadUrl = null };
 
     private sealed record FeedInstallerTarget(
         FeedInstallerMappingConfig Mapping,
