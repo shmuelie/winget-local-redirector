@@ -19,6 +19,8 @@ internal sealed record TrayMenuState(
     int InspectedEntryCount,
     bool SourceOperationInProgress,
     bool CertificateOperationInProgress,
+    AppStartupState StartupState = AppStartupState.Unpackaged,
+    bool StartupOperationInProgress = false,
     bool IsPolicyActive = false,
     bool AllowUserConfig = true,
     bool AllowUserSources = true);
@@ -28,6 +30,12 @@ internal sealed record TrayCertificateTransitionResult(
     string BalloonMessage,
     TrayBalloonSeverity BalloonSeverity,
     HttpsCertificateStatus UpdatedCertificateStatus);
+
+internal sealed record TrayStartupToggleResult(
+    AppStartupState UpdatedState,
+    string BalloonMessage,
+    TrayBalloonSeverity BalloonSeverity,
+    bool OpenedSettingsUri);
 
 internal sealed class TrayApplicationContext : IDisposable
 {
@@ -42,11 +50,13 @@ internal sealed class TrayApplicationContext : IDisposable
     internal const int MenuClearCache = 9;
     internal const int MenuExit = 10;
     internal const int MenuInstallHttpsCert = 11;
+    internal const int MenuStartWithWindows = 12;
 
     private readonly Lock _stateLock = new();
     private WebApplication _app;
     private bool _serverRunning;
     private HttpsCertificateStatus _certificateStatus;
+    private AppStartupState _startupState;
     private ILogger<TrayApplicationContext> _logger;
     private readonly string _userConfigPath;
     private readonly string _logFilePath;
@@ -54,9 +64,12 @@ internal sealed class TrayApplicationContext : IDisposable
     private readonly Win32TrayHost _trayHost;
     private readonly WinGetSourceManager _sourceManager;
     private readonly HttpsCertificateManager _certificateManager;
+    private readonly IStartupTaskService _startupTaskService;
+    private readonly ISettingsUriLauncher _settingsUriLauncher;
     private readonly Func<CancellationToken, Task<WebApplication>>? _startServerAsync;
     private int _sourceOpInProgress;
     private int _certOpInProgress;
+    private int _startupOpInProgress;
 
     public TrayApplicationContext(
         WebApplication app,
@@ -67,7 +80,9 @@ internal sealed class TrayApplicationContext : IDisposable
         bool initialServerRunning = true,
         HttpsCertificateStatus initialCertificateStatus = HttpsCertificateStatus.Trusted,
         Func<CancellationToken, Task<WebApplication>>? startServerAsync = null,
-        HttpsCertificateManager? certificateManager = null)
+        HttpsCertificateManager? certificateManager = null,
+        IStartupTaskService? startupTaskService = null,
+        ISettingsUriLauncher? settingsUriLauncher = null)
     {
         _app = app;
         _serverRunning = initialServerRunning;
@@ -76,8 +91,13 @@ internal sealed class TrayApplicationContext : IDisposable
         _logFilePath = logFilePath;
         _sourceManager = sourceManager ?? new WinGetSourceManager();
         _certificateManager = certificateManager ?? new HttpsCertificateManager();
+        _startupTaskService = startupTaskService ?? app.Services.GetService<IStartupTaskService>() ?? new WindowsStartupTaskService();
+        _settingsUriLauncher = settingsUriLauncher ?? app.Services.GetService<ISettingsUriLauncher>() ?? new ShellSettingsUriLauncher();
+        _startupState = AppStartupState.Unpackaged;
         _startServerAsync = startServerAsync;
         _logger = app.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
+
+        _ = RefreshStartupStateAsync();
 
         _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
 
@@ -190,6 +210,23 @@ internal sealed class TrayApplicationContext : IDisposable
         }
 
         items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"));
+        if (state.StartupState != AppStartupState.Unpackaged)
+        {
+            string startupText = state.StartupOperationInProgress
+                ? "Updating Start with Windows..."
+                : state.StartupState switch
+                {
+                    AppStartupState.EnabledByPolicy => "Start with Windows (Managed by Policy)",
+                    AppStartupState.DisabledByPolicy => "Start with Windows (Disabled by Policy)",
+                    _ => "Start with Windows",
+                };
+            items.Add(new TrayMenuItem(
+                MenuStartWithWindows,
+                startupText,
+                IsEnabled: !state.StartupOperationInProgress && !state.StartupState.IsPolicyControlled(),
+                IsChecked: state.StartupState.IsEnabled()));
+        }
+
         bool userConfigFullyLocked = !state.AllowUserConfig && !state.AllowUserSources;
         items.Add(new TrayMenuItem(
             MenuOpenConfig,
@@ -202,6 +239,70 @@ internal sealed class TrayApplicationContext : IDisposable
         items.Add(new TrayMenuItem(MenuExit, "Exit"));
 
         return items;
+    }
+
+    internal static async Task<TrayStartupToggleResult> ExecuteStartupToggleAsync(
+        IStartupTaskService startupTaskService,
+        ISettingsUriLauncher settingsUriLauncher,
+        CancellationToken cancellationToken = default)
+    {
+        AppStartupState current = await startupTaskService.GetStateAsync(cancellationToken).ConfigureAwait(false);
+
+        if (current == AppStartupState.Unpackaged)
+        {
+            return new TrayStartupToggleResult(
+                UpdatedState: current,
+                BalloonMessage: WindowsStartupTaskService.FormatMessage(current),
+                BalloonSeverity: TrayBalloonSeverity.Warning,
+                OpenedSettingsUri: false);
+        }
+
+        if (current == AppStartupState.DisabledByUser)
+        {
+            bool opened = settingsUriLauncher.TryOpenUri(WindowsStartupTaskService.StartupAppsSettingsUri);
+            return new TrayStartupToggleResult(
+                UpdatedState: current,
+                BalloonMessage: WindowsStartupTaskService.FormatMessage(current, desiredEnabled: true),
+                BalloonSeverity: TrayBalloonSeverity.Warning,
+                OpenedSettingsUri: opened);
+        }
+
+        if (current.IsPolicyControlled())
+        {
+            return new TrayStartupToggleResult(
+                UpdatedState: current,
+                BalloonMessage: WindowsStartupTaskService.FormatMessage(current),
+                BalloonSeverity: TrayBalloonSeverity.Info,
+                OpenedSettingsUri: false);
+        }
+
+        if (current == AppStartupState.Enabled)
+        {
+            AppStartupState updated = await startupTaskService.DisableAsync(cancellationToken).ConfigureAwait(false);
+            bool disabled = !updated.IsEnabled();
+            return new TrayStartupToggleResult(
+                UpdatedState: updated,
+                BalloonMessage: WindowsStartupTaskService.FormatMessage(updated, desiredEnabled: false),
+                BalloonSeverity: disabled ? TrayBalloonSeverity.Info : TrayBalloonSeverity.Warning,
+                OpenedSettingsUri: false);
+        }
+
+        AppStartupState enabledResult = await startupTaskService.EnableAsync(cancellationToken).ConfigureAwait(false);
+        if (enabledResult == AppStartupState.DisabledByUser)
+        {
+            bool opened = settingsUriLauncher.TryOpenUri(WindowsStartupTaskService.StartupAppsSettingsUri);
+            return new TrayStartupToggleResult(
+                UpdatedState: enabledResult,
+                BalloonMessage: WindowsStartupTaskService.FormatMessage(enabledResult, desiredEnabled: true),
+                BalloonSeverity: TrayBalloonSeverity.Warning,
+                OpenedSettingsUri: opened);
+        }
+
+        return new TrayStartupToggleResult(
+            UpdatedState: enabledResult,
+            BalloonMessage: WindowsStartupTaskService.FormatMessage(enabledResult, desiredEnabled: true),
+            BalloonSeverity: enabledResult.IsEnabled() ? TrayBalloonSeverity.Info : TrayBalloonSeverity.Warning,
+            OpenedSettingsUri: false);
     }
 
     internal static async Task<TrayCertificateTransitionResult> ExecuteInstallAndStartAsync(
@@ -265,12 +366,16 @@ internal sealed class TrayApplicationContext : IDisposable
         WebApplication app;
         bool serverRunning;
         HttpsCertificateStatus certStatus;
+        AppStartupState startupState;
         lock (_stateLock)
         {
             app = _app;
             serverRunning = _serverRunning;
             certStatus = _certificateStatus;
+            startupState = _startupState;
         }
+
+        _ = RefreshStartupStateAsync();
 
         RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
         IMetadataCache cache = app.Services.GetRequiredService<IMetadataCache>();
@@ -289,6 +394,8 @@ internal sealed class TrayApplicationContext : IDisposable
             InspectedEntryCount: cache.InspectedEntryCount,
             SourceOperationInProgress: Volatile.Read(ref _sourceOpInProgress) != 0,
             CertificateOperationInProgress: Volatile.Read(ref _certOpInProgress) != 0,
+            StartupState: startupState,
+            StartupOperationInProgress: Volatile.Read(ref _startupOpInProgress) != 0,
             IsPolicyActive: policyStatus.IsPolicyActive,
             AllowUserConfig: policyStatus.AllowUserConfig,
             AllowUserSources: policyStatus.AllowUserSources);
@@ -315,6 +422,9 @@ internal sealed class TrayApplicationContext : IDisposable
             case MenuSignIn:
                 _ = SignInAsync();
                 break;
+            case MenuStartWithWindows:
+                _ = ToggleStartWithWindowsAsync();
+                break;
             case MenuOpenConfig:
                 OpenUserConfig();
                 break;
@@ -330,6 +440,58 @@ internal sealed class TrayApplicationContext : IDisposable
             case MenuExit:
                 ExitApplication();
                 break;
+        }
+    }
+
+    private async Task RefreshStartupStateAsync()
+    {
+        try
+        {
+            AppStartupState state = await Task
+                .Run(() => _startupTaskService.GetStateAsync())
+                .ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _startupState = state;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to query MSIX StartupTask state.");
+        }
+    }
+
+    private async Task ToggleStartWithWindowsAsync()
+    {
+        if (Interlocked.Exchange(ref _startupOpInProgress, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            TrayStartupToggleResult result = await Task
+                .Run(() => ExecuteStartupToggleAsync(_startupTaskService, _settingsUriLauncher))
+                .ConfigureAwait(false);
+
+            lock (_stateLock)
+            {
+                _startupState = result.UpdatedState;
+            }
+
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", result.BalloonMessage, result.BalloonSeverity);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to toggle MSIX StartupTask from tray menu.");
+            _trayHost.ShowBalloonTip(
+                "WinGet Local Redirector",
+                $"Failed to update Start with Windows: {ex.Message}",
+                TrayBalloonSeverity.Error);
+        }
+        finally
+        {
+            Volatile.Write(ref _startupOpInProgress, 0);
         }
     }
 

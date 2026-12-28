@@ -21,6 +21,7 @@ public static class DscCommandRunner
         "nuget-source",
         "github-package",
         "github-source",
+        "startup",
     ];
 
     public static IReadOnlyCollection<string> ResourceNames => CanonicalResourceNames;
@@ -34,7 +35,8 @@ public static class DscCommandRunner
     public static DscResourceHost CreateHost(
         string defaultConfigPath,
         string executableName = DefaultExecutableName,
-        string? version = null)
+        string? version = null,
+        IStartupTaskService? startupTaskService = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(defaultConfigPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(executableName);
@@ -57,6 +59,7 @@ public static class DscCommandRunner
             .AddResource(new NuGetSourceDscHandler(defaultConfigPath))
             .AddResource(new GitHubPackageDscHandler(defaultConfigPath))
             .AddResource(new GitHubSourceDscHandler(defaultConfigPath))
+            .AddResource(new StartupDscHandler(defaultConfigPath, startupTaskService))
             .Build();
     }
 
@@ -130,8 +133,9 @@ public static class DscCommandRunner
         TextWriter stderr,
         bool isStdinRedirected,
         string executableName = DefaultExecutableName,
-        string? version = null)
-        => RunAsync(dscArgs, defaultConfigPath, stdin, stdout, stderr, isStdinRedirected, executableName, version)
+        string? version = null,
+        IStartupTaskService? startupTaskService = null)
+        => RunAsync(dscArgs, defaultConfigPath, stdin, stdout, stderr, isStdinRedirected, executableName, version, startupTaskService)
             .GetAwaiter()
             .GetResult();
 
@@ -144,6 +148,7 @@ public static class DscCommandRunner
         bool isStdinRedirected,
         string executableName = DefaultExecutableName,
         string? version = null,
+        IStartupTaskService? startupTaskService = null,
         CancellationToken cancellationToken = default)
     {
         if (dscArgs.Length == 0 || IsHelpArg(dscArgs[0]))
@@ -179,7 +184,7 @@ public static class DscCommandRunner
             }
 
             string effectiveRpcConfig = ResolveCliConfigPath(rpcConfigPath, defaultConfigPath);
-            DscResourceHost rpcHost = CreateHost(effectiveRpcConfig, executableName, version);
+            DscResourceHost rpcHost = CreateHost(effectiveRpcConfig, executableName, version, startupTaskService);
             return await rpcHost.RunAsync(["rpc"], stdin, stdout, stderr, cancellationToken).ConfigureAwait(false);
         }
 
@@ -196,7 +201,7 @@ public static class DscCommandRunner
         }
 
         string effectiveConfigPath = ResolveCliConfigPath(cliConfigPath, defaultConfigPath);
-        DscResourceHost host = CreateHost(effectiveConfigPath, executableName, version);
+        DscResourceHost host = CreateHost(effectiveConfigPath, executableName, version, startupTaskService);
 
         string[] forwardedArgs = [dscArgs[0], dscArgs[1], .. forwardedOptions];
         string operation = dscArgs[1];
@@ -553,6 +558,7 @@ public static class DscCommandRunner
               nuget-source      Shmuelie.WinGetLocalRedirector/NuGetSource
               github-package    Shmuelie.WinGetLocalRedirector/GitHubPackage
               github-source     Shmuelie.WinGetLocalRedirector/GitHubSource
+              startup           Shmuelie.WinGetLocalRedirector/Startup
 
             Operations:
               get               Retrieve current state as JSON

@@ -651,6 +651,168 @@ internal abstract class ListItemDscHandler<TDsc, TItem>(string defaultConfigPath
     }
 }
 
+internal sealed class StartupDscHandler(
+    string defaultConfigPath,
+    IStartupTaskService? startupTaskService = null) : RedirectorDscHandlerBase(defaultConfigPath)
+{
+    private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "WinGetLocalRedirector", "Startup"];
+
+    private static readonly HashSet<string> IgnoredKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "State",
+        "_inDesiredState",
+    };
+
+    private readonly IStartupTaskService _startupTaskService = startupTaskService ?? new WindowsStartupTaskService();
+
+    public override string CommandName => "startup";
+    public override string ResourceType => "Shmuelie.WinGetLocalRedirector/Startup";
+    public override string Description => "Manages automatic startup with Windows via the MSIX StartupTask (WingetLocalRedirectorTray).";
+    public override IReadOnlyList<string> Tags => ResourceTags;
+    public override DscResourceCapabilities Capabilities =>
+        DscResourceCapabilities.Get | DscResourceCapabilities.Test | DscResourceCapabilities.Set | DscResourceCapabilities.WhatIf | DscResourceCapabilities.Export;
+    public override string JsonSchemaText => DscStartupResource.JsonSchema;
+
+    public override async Task<DscGetResponse> GetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        if (rawInput.Count > 0)
+        {
+            _ = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscStartupResource);
+        }
+
+        AppStartupState state = await _startupTaskService.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        return new DscGetResponse { ActualState = DscJsonHelpers.ToJsonElement(BuildState(state)) };
+    }
+
+    public override async Task<DscTestResponse> TestAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscStartupResource);
+        DscStartupResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscStartupResource);
+        JsonObject desiredNorm = DscJsonHelpers.SerializeToObject(desired, DscJsonContext.Default.DscStartupResource);
+
+        AppStartupState state = await _startupTaskService.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        JsonObject actual = BuildState(state);
+
+        var specifiedKeys = new HashSet<string>(canonical.Select(kvp => kvp.Key), StringComparer.Ordinal);
+        List<string> diff = DscJsonHelpers.ComputeDiff(desiredNorm, actual, specifiedKeys, IgnoredKeys);
+        bool inDesiredState = diff.Count == 0;
+        actual["_inDesiredState"] = inDesiredState;
+
+        return new DscTestResponse
+        {
+            DesiredState = DscJsonHelpers.ToJsonElement(desiredNorm),
+            ActualState = DscJsonHelpers.ToJsonElement(actual),
+            InDesiredState = inDesiredState,
+            DifferingProperties = diff,
+        };
+    }
+
+    public override async Task<DscSetResponse> SetAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        JsonObject rawInput = DscJsonHelpers.ParseInputElement(properties);
+        JsonObject canonical = DscJsonHelpers.CanonicalizeInputKeys(rawInput, DscJsonContext.Default.DscStartupResource);
+        DscStartupResource desired = DscJsonHelpers.DeserializeOrThrow(canonical, DscJsonContext.Default.DscStartupResource);
+
+        AppStartupState beforeState = await _startupTaskService.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        JsonObject before = BuildState(beforeState);
+
+        if (desired.Enabled is null)
+        {
+            return new DscSetResponse
+            {
+                BeforeState = DscJsonHelpers.ToJsonElement(before),
+                AfterState = DscJsonHelpers.ToJsonElement(before),
+                ChangedProperties = [],
+            };
+        }
+
+        bool wantEnabled = desired.Enabled.Value;
+        bool currentlyEnabled = beforeState.IsEnabled();
+
+        if (beforeState == AppStartupState.Unpackaged)
+        {
+            throw new InvalidOperationException(WindowsStartupTaskService.FormatMessage(beforeState, wantEnabled));
+        }
+
+        if (wantEnabled == currentlyEnabled)
+        {
+            return new DscSetResponse
+            {
+                BeforeState = DscJsonHelpers.ToJsonElement(before),
+                AfterState = DscJsonHelpers.ToJsonElement(before),
+                ChangedProperties = [],
+            };
+        }
+
+        if (wantEnabled && beforeState is AppStartupState.DisabledByUser or AppStartupState.DisabledByPolicy)
+        {
+            throw new InvalidOperationException(WindowsStartupTaskService.FormatMessage(beforeState, desiredEnabled: true));
+        }
+
+        if (!wantEnabled && beforeState == AppStartupState.EnabledByPolicy)
+        {
+            throw new InvalidOperationException(WindowsStartupTaskService.FormatMessage(beforeState, desiredEnabled: false));
+        }
+
+        if (context.ExecutionType == DscExecutionKind.WhatIf)
+        {
+            AppStartupState projected = wantEnabled ? AppStartupState.Enabled : AppStartupState.Disabled;
+            return new DscSetResponse
+            {
+                BeforeState = DscJsonHelpers.ToJsonElement(before),
+                AfterState = DscJsonHelpers.ToJsonElement(BuildState(projected)),
+                ChangedProperties = ["Enabled"],
+            };
+        }
+
+        AppStartupState afterState = wantEnabled
+            ? await _startupTaskService.EnableAsync(cancellationToken).ConfigureAwait(false)
+            : await _startupTaskService.DisableAsync(cancellationToken).ConfigureAwait(false);
+
+        if (afterState.IsEnabled() != wantEnabled)
+        {
+            throw new InvalidOperationException(WindowsStartupTaskService.FormatMessage(afterState, wantEnabled));
+        }
+
+        return new DscSetResponse
+        {
+            BeforeState = DscJsonHelpers.ToJsonElement(before),
+            AfterState = DscJsonHelpers.ToJsonElement(BuildState(afterState)),
+            ChangedProperties = ["Enabled"],
+        };
+    }
+
+    public override async Task<DscConfigurationDocument> ExportAsync(JsonElement? properties, DscResourceContext context, CancellationToken cancellationToken)
+    {
+        DscGetResponse state = await GetAsync(properties, context, cancellationToken).ConfigureAwait(false);
+        return new DscConfigurationDocument
+        {
+            Schema = ConfigDocumentSchemaUri,
+            Resources =
+            [
+                new DscConfigurationResource
+                {
+                    Name = $"{CommandName}-1",
+                    Type = ResourceType,
+                    Properties = state.ActualState,
+                },
+            ],
+        };
+    }
+
+    private static JsonObject BuildState(AppStartupState state)
+    {
+        var model = new DscStartupResource
+        {
+            Enabled = state.IsEnabled(),
+            State = state,
+        };
+        return DscJsonHelpers.SerializeToObject(model, DscJsonContext.Default.DscStartupResource);
+    }
+}
+
 internal sealed class PackageDscHandler(string defaultConfigPath) : ListItemDscHandler<DscPackageResource, PackageMappingConfig>(defaultConfigPath)
 {
     private static readonly IReadOnlyList<string> ResourceTags = ["WinGet", "AzureDevOps", "WinGetLocalRedirector"];

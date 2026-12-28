@@ -49,13 +49,31 @@ wlr source <add|remove|status> [options]
 | `--elevate` | Prompt for UAC elevation when not running as administrator (`add` / `remove`). |
 | `--json` | Emit status as JSON (`status` only). |
 
+## Windows Auto-Start Management (`startup`)
+
+Manage the MSIX `StartupTask` (`WingetLocalRedirectorTray`, opt-in by default) for MSIX-packaged installations:
+
+```text
+wlr startup <status|enable|disable> [options]
+```
+
+| Subcommand | Description |
+|---|---|
+| `status` | Print the current `StartupTaskState` (`Enabled`, `Disabled`, `DisabledByUser`, `DisabledByPolicy`, `EnabledByPolicy`, or `Unpackaged`). |
+| `enable` | Request enabling auto-start with Windows. Returns exit code `1` with actionable guidance if `DisabledByUser`, `DisabledByPolicy`, or `Unpackaged`. |
+| `disable` | Disable auto-start with Windows. Returns exit code `1` with guidance if `EnabledByPolicy` or `Unpackaged`. |
+
+| Option | Description |
+|---|---|
+| `--json` | Emit structured status JSON (`TaskId`, `State`, `Enabled`, `Available`, `Message`). |
+
 ## DSC v3 Command-Based Resources (`dsc`)
 
 ```text
 wlr dsc <resource> <operation> [--config <path>] [--input <json>]
 ```
 
-- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `nuget-package`, `nuget-source`, `github-package`, `github-source`
+- **Resources**: `config`, `settings`, `package`, `pipeline-source`, `feed-package`, `feed-source`, `nuget-package`, `nuget-source`, `github-package`, `github-source`, `startup`
 - **Operations**: `get`, `test`, `set`, `delete`, `export`, `schema`
 
 ### DSC Exit Codes
