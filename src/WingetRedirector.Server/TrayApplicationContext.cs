@@ -61,6 +61,9 @@ internal sealed class TrayApplicationContext : IDisposable
     internal const int MenuInstallHttpsCert = 11;
     internal const int MenuStartWithWindows = 12;
     internal const int MenuRetryStartServer = 13;
+    internal const int MenuStatusDetail = 14;
+    internal const int MenuStatusStats = 15;
+    internal const int MenuStatusPolicy = 16;
 
     private readonly Lock _stateLock = new();
     private WebApplication _app;
@@ -130,8 +133,8 @@ internal sealed class TrayApplicationContext : IDisposable
             else
             {
                 string startupMessage = _certificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                    ? "Localhost HTTPS certificate is untrusted and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'."
-                    : "No localhost HTTPS certificate was found and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'.";
+                    ? "Localhost HTTPS certificate is untrusted and the server is stopped. Right-click the tray icon and choose 'Install & Trust Certificate'."
+                    : "No localhost HTTPS certificate was found and the server is stopped. Right-click the tray icon and choose 'Install & Trust Certificate'.";
                 _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Warning);
             }
         }
@@ -194,25 +197,60 @@ internal sealed class TrayApplicationContext : IDisposable
         return title.Length > 127 ? title[..127] : title;
     }
 
+    internal static string FormatShortVersion(string appVersion)
+    {
+        if (string.IsNullOrWhiteSpace(appVersion))
+        {
+            return "0.0.0";
+        }
+
+        int plusIndex = appVersion.IndexOf('+');
+        string trimmed = plusIndex > 0 ? appVersion[..plusIndex] : appVersion;
+        return trimmed.TrimStart('v', 'V');
+    }
+
     internal static IReadOnlyList<TrayMenuItem> BuildMenuItems(TrayMenuState state)
     {
-        string policySuffix = state.IsPolicyActive
-            ? (!state.AllowUserConfig || !state.AllowUserSources ? " | MDM Policy (locked)" : " | MDM Policy")
-            : string.Empty;
+        string shortVersion = FormatShortVersion(state.AppVersion);
         bool certReady = state.CertificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured;
-        string statusText = state.ServerRunning
-            ? $"v{state.AppVersion} | {state.ServerUrl} | {state.PackageCount} pkg(s), {state.SourceCount} source(s) | {state.InspectedEntryCount} cached{policySuffix}"
+
+        string statusHeader = state.ServerRunning
+            ? $"v{shortVersion} · Running"
+            : $"v{shortVersion} · Stopped";
+
+        string statusDetail = state.ServerRunning
+            ? state.ServerUrl
             : certReady
-                ? $"v{state.AppVersion} | {(string.IsNullOrWhiteSpace(state.LastStartupError) ? "Server failed to start" : state.LastStartupError)} (server stopped){policySuffix}"
+                ? (string.IsNullOrWhiteSpace(state.LastStartupError) ? "Server failed to start" : state.LastStartupError)
                 : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                    ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped){policySuffix}"
-                    : $"v{state.AppVersion} | HTTPS certificate required (server stopped){policySuffix}";
+                    ? "HTTPS certificate untrusted"
+                    : "HTTPS certificate required";
 
         List<TrayMenuItem> items =
         [
-            new TrayMenuItem(MenuStatus, statusText, IsEnabled: false),
-            new TrayMenuItem(0, null, IsSeparator: true),
+            new TrayMenuItem(MenuStatus, statusHeader, IsEnabled: false),
+            new TrayMenuItem(MenuStatusDetail, statusDetail, IsEnabled: false),
         ];
+
+        if (state.ServerRunning)
+        {
+            string pkgLabel = state.PackageCount == 1 ? "pkg" : "pkgs";
+            string sourceLabel = state.SourceCount == 1 ? "source" : "sources";
+            items.Add(new TrayMenuItem(
+                MenuStatusStats,
+                $"{state.PackageCount} {pkgLabel}, {state.SourceCount} {sourceLabel} · {state.InspectedEntryCount} cached",
+                IsEnabled: false));
+        }
+
+        if (state.IsPolicyActive)
+        {
+            string policyText = !state.AllowUserConfig || !state.AllowUserSources
+                ? "MDM Policy (Locked)"
+                : "MDM Policy";
+            items.Add(new TrayMenuItem(MenuStatusPolicy, policyText, IsEnabled: false));
+        }
+
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
 
         if (!state.ServerRunning)
         {
@@ -230,16 +268,16 @@ internal sealed class TrayApplicationContext : IDisposable
                 items.Add(new TrayMenuItem(
                     MenuInstallHttpsCert,
                     state.CertificateOperationInProgress
-                        ? "Installing & Trusting HTTPS Certificate..."
-                        : "Install & Trust HTTPS Certificate",
+                        ? "Installing Certificate..."
+                        : "Install & Trust Certificate",
                     IsEnabled: !state.CertificateOperationInProgress));
             }
             items.Add(new TrayMenuItem(0, null, IsSeparator: true));
         }
 
         items.Add(new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: state.ServerRunning && !state.SourceOperationInProgress));
-        items.Add(new TrayMenuItem(MenuRemoveWinGetSource, "Remove from WinGet Sources", IsEnabled: !state.SourceOperationInProgress));
-        items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add' Command"));
+        items.Add(new TrayMenuItem(MenuRemoveWinGetSource, "Remove WinGet Source", IsEnabled: !state.SourceOperationInProgress));
+        items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add'"));
         items.Add(new TrayMenuItem(0, null, IsSeparator: true));
 
         if (state.ServerRunning && state.CertificateStatus != HttpsCertificateStatus.CustomConfigured)
@@ -247,22 +285,19 @@ internal sealed class TrayApplicationContext : IDisposable
             items.Add(new TrayMenuItem(
                 MenuInstallHttpsCert,
                 state.CertificateOperationInProgress
-                    ? "Installing & Trusting HTTPS Certificate..."
-                    : "Install & Trust HTTPS Certificate",
+                    ? "Installing Certificate..."
+                    : "Install & Trust Certificate",
                 IsEnabled: !state.CertificateOperationInProgress));
         }
 
-        items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO Credentials"));
+        items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO"));
         if (state.StartupState != AppStartupState.Unpackaged)
         {
             string startupText = state.StartupOperationInProgress
-                ? "Updating Start with Windows..."
-                : state.StartupState switch
-                {
-                    AppStartupState.EnabledByPolicy => "Start with Windows (Managed by Policy)",
-                    AppStartupState.DisabledByPolicy => "Start with Windows (Disabled by Policy)",
-                    _ => "Start with Windows",
-                };
+                ? "Updating Auto-Start..."
+                : state.StartupState.IsPolicyControlled()
+                    ? "Start with Windows (Policy)"
+                    : "Start with Windows";
             items.Add(new TrayMenuItem(
                 MenuStartWithWindows,
                 startupText,
@@ -273,7 +308,7 @@ internal sealed class TrayApplicationContext : IDisposable
         bool userConfigFullyLocked = !state.AllowUserConfig && !state.AllowUserSources;
         items.Add(new TrayMenuItem(
             MenuOpenConfig,
-            userConfigFullyLocked ? "Open User Config (Locked by Policy)" : "Open User Config",
+            userConfigFullyLocked ? "Open User Config (Locked)" : "Open User Config",
             IsEnabled: !userConfigFullyLocked));
         items.Add(new TrayMenuItem(MenuOpenLogs, "Open Logs"));
         items.Add(new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"));
