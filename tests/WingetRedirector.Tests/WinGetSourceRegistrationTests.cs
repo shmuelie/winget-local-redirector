@@ -29,7 +29,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
     {
         var req = new WinGetSourceRegistrationRequest(
             Name: "Local.AdoRedirector",
-            Url: "https://localhost:50443",
+            Url: "https://localhost:47443",
             HeaderSecret: "super-secret-token",
             Explicit: true,
             TrustLevel: "trusted",
@@ -40,7 +40,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
             [
                 "source", "add",
                 "-n", "Local.AdoRedirector",
-                "-a", "https://localhost:50443",
+                "-a", "https://localhost:47443",
                 "-t", "Microsoft.Rest",
                 "--disable-interactivity",
                 "--accept-source-agreements",
@@ -75,7 +75,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
         runner.NextWriteExitCode = -1978335189; // APPINSTALLER_CLI_ERROR_SOURCE_ADD_REQUIRES_ADMIN
         runner.NextWriteStderr = "This operation requires administrator privileges.";
         WinGetSourceOperationResult needAdmin = await manager.AddSourceAsync(
-            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:50443"),
+            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:47443"),
             allowElevationPrompt: false,
             cancellationToken: ct);
         Assert.Equal(WinGetSourceOperationStatus.ElevationRequired, needAdmin.Status);
@@ -84,7 +84,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
         // 2. UAC prompt cancelled by user.
         runner.NextCancelled = true;
         WinGetSourceOperationResult cancelled = await manager.AddSourceAsync(
-            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:50443"),
+            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:47443"),
             allowElevationPrompt: true,
             cancellationToken: ct);
         Assert.Equal(WinGetSourceOperationStatus.Cancelled, cancelled.Status);
@@ -95,7 +95,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
         runner.NextWriteExitCode = 0;
         runner.NextWriteStderr = string.Empty;
         WinGetSourceOperationResult added = await manager.AddSourceAsync(
-            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:50443", HeaderSecret: "my-secret"),
+            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:47443", HeaderSecret: "my-secret"),
             allowElevationPrompt: true,
             cancellationToken: ct);
         Assert.Equal(WinGetSourceOperationStatus.Succeeded, added.Status);
@@ -105,7 +105,7 @@ public sealed class WinGetSourceRegistrationTests : IDisposable
         // 4. Adding same source/URL again is idempotent (AlreadyRegistered without calling winget add).
         int callsBefore = runner.WriteCallCount;
         WinGetSourceOperationResult dup = await manager.AddSourceAsync(
-            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:50443/"),
+            new WinGetSourceRegistrationRequest("Local.AdoRedirector", "https://localhost:47443/"),
             allowElevationPrompt: true,
             cancellationToken: ct);
         Assert.Equal(WinGetSourceOperationStatus.AlreadyRegistered, dup.Status);

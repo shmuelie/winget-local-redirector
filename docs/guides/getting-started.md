@@ -81,7 +81,7 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or right-click the tr
   "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
   "Redirector": {
     "SourceIdentifier": "Local.AdoRedirector",
-    "Port": 50443,
+    "Port": 47443,
     "DefaultOrganization": "https://dev.azure.com/myorg/",
     "DefaultTenantId": "organizations",
     "Packages": []
@@ -103,7 +103,7 @@ Use any of three equivalent options:
   ```
 - **Manual `winget` command** (or **Copy 'winget source add' Command** from the tray menu):
   ```powershell
-  winget source add -n "Local.AdoRedirector" -a "https://localhost:50443" -t "Microsoft.Rest"
+  winget source add -n "Local.AdoRedirector" -a "https://localhost:47443" -t "Microsoft.Rest"
   ```
 
 ## 5. Search & Install

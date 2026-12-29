@@ -72,7 +72,7 @@
         <textBox refId="SourceIdentifier_Text"><label>SourceIdentifier:</label></textBox>
       </presentation>
       <presentation id="Pres_Port">
-        <decimalTextBox refId="Port_Number" defaultValue="50443">HTTPS Port (1-65535):</decimalTextBox>
+        <decimalTextBox refId="Port_Number" defaultValue="47443">HTTPS Port (1-65535):</decimalTextBox>
       </presentation>
       <presentation id="Pres_DefaultOrganization">
         <textBox refId="DefaultOrganization_Text"><label>DefaultOrganization (HTTPS URI):</label></textBox>

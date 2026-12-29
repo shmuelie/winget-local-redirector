@@ -23,13 +23,22 @@ internal sealed record TrayMenuState(
     bool StartupOperationInProgress = false,
     bool IsPolicyActive = false,
     bool AllowUserConfig = true,
-    bool AllowUserSources = true);
+    bool AllowUserSources = true,
+    string? LastStartupError = null,
+    bool ServerOperationInProgress = false);
 
 internal sealed record TrayCertificateTransitionResult(
     bool ServerStarted,
     string BalloonMessage,
     TrayBalloonSeverity BalloonSeverity,
-    HttpsCertificateStatus UpdatedCertificateStatus);
+    HttpsCertificateStatus UpdatedCertificateStatus,
+    string? StartupErrorShort = null);
+
+internal sealed record TrayServerStartResult(
+    bool ServerStarted,
+    string BalloonMessage,
+    TrayBalloonSeverity BalloonSeverity,
+    string? StartupErrorShort = null);
 
 internal sealed record TrayStartupToggleResult(
     AppStartupState UpdatedState,
@@ -51,12 +60,14 @@ internal sealed class TrayApplicationContext : IDisposable
     internal const int MenuExit = 10;
     internal const int MenuInstallHttpsCert = 11;
     internal const int MenuStartWithWindows = 12;
+    internal const int MenuRetryStartServer = 13;
 
     private readonly Lock _stateLock = new();
     private WebApplication _app;
     private bool _serverRunning;
     private HttpsCertificateStatus _certificateStatus;
     private AppStartupState _startupState;
+    private string? _lastStartupError;
     private ILogger<TrayApplicationContext> _logger;
     private readonly string _userConfigPath;
     private readonly string _logFilePath;
@@ -70,6 +81,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private int _sourceOpInProgress;
     private int _certOpInProgress;
     private int _startupOpInProgress;
+    private int _serverOpInProgress;
 
     public TrayApplicationContext(
         WebApplication app,
@@ -82,11 +94,13 @@ internal sealed class TrayApplicationContext : IDisposable
         Func<CancellationToken, Task<WebApplication>>? startServerAsync = null,
         HttpsCertificateManager? certificateManager = null,
         IStartupTaskService? startupTaskService = null,
-        ISettingsUriLauncher? settingsUriLauncher = null)
+        ISettingsUriLauncher? settingsUriLauncher = null,
+        StartupErrorInfo? initialStartupError = null)
     {
         _app = app;
         _serverRunning = initialServerRunning;
         _certificateStatus = initialCertificateStatus;
+        _lastStartupError = initialStartupError?.ShortStatus;
         _userConfigPath = userConfigPath;
         _logFilePath = logFilePath;
         _sourceManager = sourceManager ?? new WinGetSourceManager();
@@ -101,16 +115,25 @@ internal sealed class TrayApplicationContext : IDisposable
 
         _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
 
-        string trayTitle = FormatTrayTooltip(_serverRunning, ResolveDisplayServerUrl(), _certificateStatus);
+        string trayTitle = FormatTrayTooltip(_serverRunning, ResolveDisplayServerUrl(), _certificateStatus, _lastStartupError);
         _trayHost = new Win32TrayHost(trayTitle, _ownedIconHandle, BuildMenuItems, HandleMenuCommand);
         windowProvider.SetWindowHandle(_trayHost.WindowHandle);
 
         if (!_serverRunning)
         {
-            string startupMessage = _certificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                ? "Localhost HTTPS certificate is untrusted and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'."
-                : "No localhost HTTPS certificate was found and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'.";
-            _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Warning);
+            if (_certificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured)
+            {
+                string startupMessage = initialStartupError?.DetailedMessage
+                    ?? "The HTTPS server failed to start. Right-click the tray icon to open logs, edit user config, or retry.";
+                _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Error);
+            }
+            else
+            {
+                string startupMessage = _certificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                    ? "Localhost HTTPS certificate is untrusted and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'."
+                    : "No localhost HTTPS certificate was found and the server is stopped. Right-click the tray icon and choose 'Install & Trust HTTPS Certificate'.";
+                _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Warning);
+            }
         }
     }
 
@@ -156,13 +179,18 @@ internal sealed class TrayApplicationContext : IDisposable
     internal static string FormatTrayTooltip(
         bool serverRunning,
         string serverUrl,
-        HttpsCertificateStatus certificateStatus)
+        HttpsCertificateStatus certificateStatus,
+        string? lastStartupError = null)
     {
         string title = serverRunning
             ? $"WinGet Local Redirector ({serverUrl})"
-            : certificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                ? "WinGet Local Redirector (HTTPS certificate untrusted - stopped)"
-                : "WinGet Local Redirector (HTTPS certificate required - stopped)";
+            : certificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured
+                ? string.IsNullOrWhiteSpace(lastStartupError)
+                    ? "WinGet Local Redirector (server stopped)"
+                    : $"WinGet Local Redirector ({lastStartupError} - stopped)"
+                : certificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                    ? "WinGet Local Redirector (HTTPS certificate untrusted - stopped)"
+                    : "WinGet Local Redirector (HTTPS certificate required - stopped)";
         return title.Length > 127 ? title[..127] : title;
     }
 
@@ -171,11 +199,14 @@ internal sealed class TrayApplicationContext : IDisposable
         string policySuffix = state.IsPolicyActive
             ? (!state.AllowUserConfig || !state.AllowUserSources ? " | MDM Policy (locked)" : " | MDM Policy")
             : string.Empty;
+        bool certReady = state.CertificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured;
         string statusText = state.ServerRunning
             ? $"v{state.AppVersion} | {state.ServerUrl} | {state.PackageCount} pkg(s), {state.SourceCount} source(s) | {state.InspectedEntryCount} cached{policySuffix}"
-            : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped){policySuffix}"
-                : $"v{state.AppVersion} | HTTPS certificate required (server stopped){policySuffix}";
+            : certReady
+                ? $"v{state.AppVersion} | {(string.IsNullOrWhiteSpace(state.LastStartupError) ? "Server failed to start" : state.LastStartupError)} (server stopped){policySuffix}"
+                : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
+                    ? $"v{state.AppVersion} | HTTPS certificate untrusted (server stopped){policySuffix}"
+                    : $"v{state.AppVersion} | HTTPS certificate required (server stopped){policySuffix}";
 
         List<TrayMenuItem> items =
         [
@@ -185,12 +216,24 @@ internal sealed class TrayApplicationContext : IDisposable
 
         if (!state.ServerRunning)
         {
-            items.Add(new TrayMenuItem(
-                MenuInstallHttpsCert,
-                state.CertificateOperationInProgress
-                    ? "Installing & Trusting HTTPS Certificate..."
-                    : "Install & Trust HTTPS Certificate",
-                IsEnabled: !state.CertificateOperationInProgress));
+            if (certReady)
+            {
+                items.Add(new TrayMenuItem(
+                    MenuRetryStartServer,
+                    state.ServerOperationInProgress
+                        ? "Starting Server..."
+                        : "Retry Start Server",
+                    IsEnabled: !state.ServerOperationInProgress));
+            }
+            else
+            {
+                items.Add(new TrayMenuItem(
+                    MenuInstallHttpsCert,
+                    state.CertificateOperationInProgress
+                        ? "Installing & Trusting HTTPS Certificate..."
+                        : "Install & Trust HTTPS Certificate",
+                    IsEnabled: !state.CertificateOperationInProgress));
+            }
             items.Add(new TrayMenuItem(0, null, IsSeparator: true));
         }
 
@@ -310,6 +353,7 @@ internal sealed class TrayApplicationContext : IDisposable
         HttpsCertificateStatus currentStatus,
         Func<CancellationToken, Task<HttpsCertificateInstallResult>> installCertificateAsync,
         Func<CancellationToken, Task<string>> startOrRestartServerAsync,
+        int configuredPort = RedirectorOptions.DefaultPort,
         CancellationToken cancellationToken = default)
     {
         HttpsCertificateInstallResult installResult = await installCertificateAsync(cancellationToken).ConfigureAwait(false);
@@ -349,15 +393,43 @@ internal sealed class TrayApplicationContext : IDisposable
                 ServerStarted: true,
                 BalloonMessage: $"HTTPS certificate trusted and server {verb} at {url}.",
                 BalloonSeverity: TrayBalloonSeverity.Info,
-                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted);
+                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted,
+                StartupErrorShort: null);
         }
         catch (Exception ex)
         {
+            StartupErrorInfo errorInfo = ServerStartupDiagnostics.Classify(ex, configuredPort);
             return new TrayCertificateTransitionResult(
                 ServerStarted: false,
-                BalloonMessage: $"HTTPS certificate was trusted, but the server failed to start: {ex.Message}",
+                BalloonMessage: $"HTTPS certificate was trusted, but the server failed to start: {errorInfo.DetailedMessage}",
                 BalloonSeverity: TrayBalloonSeverity.Error,
-                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted);
+                UpdatedCertificateStatus: HttpsCertificateStatus.Trusted,
+                StartupErrorShort: errorInfo.ShortStatus);
+        }
+    }
+
+    internal static async Task<TrayServerStartResult> ExecuteRetryStartAsync(
+        Func<CancellationToken, Task<string>> startOrRestartServerAsync,
+        int configuredPort = RedirectorOptions.DefaultPort,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            string url = await startOrRestartServerAsync(cancellationToken).ConfigureAwait(false);
+            return new TrayServerStartResult(
+                ServerStarted: true,
+                BalloonMessage: $"Server started at {url}.",
+                BalloonSeverity: TrayBalloonSeverity.Info,
+                StartupErrorShort: null);
+        }
+        catch (Exception ex)
+        {
+            StartupErrorInfo errorInfo = ServerStartupDiagnostics.Classify(ex, configuredPort);
+            return new TrayServerStartResult(
+                ServerStarted: false,
+                BalloonMessage: errorInfo.DetailedMessage,
+                BalloonSeverity: TrayBalloonSeverity.Error,
+                StartupErrorShort: errorInfo.ShortStatus);
         }
     }
 
@@ -367,12 +439,14 @@ internal sealed class TrayApplicationContext : IDisposable
         bool serverRunning;
         HttpsCertificateStatus certStatus;
         AppStartupState startupState;
+        string? lastStartupError;
         lock (_stateLock)
         {
             app = _app;
             serverRunning = _serverRunning;
             certStatus = _certificateStatus;
             startupState = _startupState;
+            lastStartupError = _lastStartupError;
         }
 
         _ = RefreshStartupStateAsync();
@@ -398,7 +472,9 @@ internal sealed class TrayApplicationContext : IDisposable
             StartupOperationInProgress: Volatile.Read(ref _startupOpInProgress) != 0,
             IsPolicyActive: policyStatus.IsPolicyActive,
             AllowUserConfig: policyStatus.AllowUserConfig,
-            AllowUserSources: policyStatus.AllowUserSources);
+            AllowUserSources: policyStatus.AllowUserSources,
+            LastStartupError: lastStartupError,
+            ServerOperationInProgress: Volatile.Read(ref _serverOpInProgress) != 0);
 
         return BuildMenuItems(state);
     }
@@ -409,6 +485,9 @@ internal sealed class TrayApplicationContext : IDisposable
         {
             case MenuInstallHttpsCert:
                 _ = InstallAndTrustCertificateAsync();
+                break;
+            case MenuRetryStartServer:
+                _ = RetryStartServerAsync();
                 break;
             case MenuAddWinGetSource:
                 _ = AddWinGetSourceAsync();
@@ -506,30 +585,49 @@ internal sealed class TrayApplicationContext : IDisposable
         {
             bool currentlyRunning;
             HttpsCertificateStatus currentStatus;
+            int configuredPort;
             lock (_stateLock)
             {
                 currentlyRunning = _serverRunning;
                 currentStatus = _certificateStatus;
+                configuredPort = Program.ResolveConfiguredPort(_app);
             }
 
             TrayCertificateTransitionResult transition = await ExecuteInstallAndStartAsync(
                 currentlyRunning,
                 currentStatus,
                 ct => Task.Run(() => _certificateManager.InstallAndTrustAsync(ct), ct),
-                StartOrRestartServerAsync).ConfigureAwait(false);
+                StartOrRestartServerAsync,
+                configuredPort).ConfigureAwait(false);
 
             bool runningNow;
             string displayUrl;
             HttpsCertificateStatus statusNow;
+            string? startupErrorNow;
             lock (_stateLock)
             {
                 _certificateStatus = transition.UpdatedCertificateStatus;
+                if (transition.ServerStarted)
+                {
+                    _lastStartupError = null;
+                }
+                else if (!string.IsNullOrWhiteSpace(transition.StartupErrorShort))
+                {
+                    _lastStartupError = transition.StartupErrorShort;
+                }
+
                 runningNow = _serverRunning;
                 statusNow = _certificateStatus;
+                startupErrorNow = _lastStartupError;
                 displayUrl = ResolveDisplayServerUrl(_app);
             }
 
-            _trayHost.UpdateTooltip(FormatTrayTooltip(runningNow, displayUrl, statusNow));
+            if (!transition.ServerStarted && transition.BalloonSeverity == TrayBalloonSeverity.Error)
+            {
+                _logger.LogError("{Message}", transition.BalloonMessage);
+            }
+
+            _trayHost.UpdateTooltip(FormatTrayTooltip(runningNow, displayUrl, statusNow, startupErrorNow));
             _trayHost.ShowBalloonTip("WinGet Local Redirector", transition.BalloonMessage, transition.BalloonSeverity);
         }
         catch (Exception ex)
@@ -543,6 +641,55 @@ internal sealed class TrayApplicationContext : IDisposable
         finally
         {
             Volatile.Write(ref _certOpInProgress, 0);
+        }
+    }
+
+    private async Task RetryStartServerAsync()
+    {
+        if (Interlocked.Exchange(ref _serverOpInProgress, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            int configuredPort = Program.ResolveConfiguredPort(CurrentApp);
+            TrayServerStartResult result = await ExecuteRetryStartAsync(
+                StartOrRestartServerAsync,
+                configuredPort).ConfigureAwait(false);
+
+            bool runningNow;
+            string displayUrl;
+            HttpsCertificateStatus statusNow;
+            string? startupErrorNow;
+            lock (_stateLock)
+            {
+                _lastStartupError = result.ServerStarted ? null : result.StartupErrorShort;
+                runningNow = _serverRunning;
+                statusNow = _certificateStatus;
+                startupErrorNow = _lastStartupError;
+                displayUrl = ResolveDisplayServerUrl(_app);
+            }
+
+            if (!result.ServerStarted)
+            {
+                _logger.LogError("Server start retry failed on port {Port}: {Message}", configuredPort, result.BalloonMessage);
+            }
+
+            _trayHost.UpdateTooltip(FormatTrayTooltip(runningNow, displayUrl, statusNow, startupErrorNow));
+            _trayHost.ShowBalloonTip("WinGet Local Redirector", result.BalloonMessage, result.BalloonSeverity);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to retry starting HTTPS server from tray menu.");
+            _trayHost.ShowBalloonTip(
+                "WinGet Local Redirector",
+                $"Failed to start server: {ex.Message}",
+                TrayBalloonSeverity.Error);
+        }
+        finally
+        {
+            Volatile.Write(ref _serverOpInProgress, 0);
         }
     }
 
@@ -572,12 +719,16 @@ internal sealed class TrayApplicationContext : IDisposable
         }
 
         WebApplication newApp = await _startServerAsync(cancellationToken).ConfigureAwait(false);
+        HttpsCertificateStatus inspectedStatus = _certificateManager.Inspect(newApp.Configuration).Status;
 
         lock (_stateLock)
         {
             _app = newApp;
             _serverRunning = true;
-            _certificateStatus = HttpsCertificateStatus.Trusted;
+            _lastStartupError = null;
+            _certificateStatus = inspectedStatus == HttpsCertificateStatus.CustomConfigured
+                ? HttpsCertificateStatus.CustomConfigured
+                : HttpsCertificateStatus.Trusted;
             _logger = newApp.Services.GetRequiredService<ILogger<TrayApplicationContext>>();
         }
 

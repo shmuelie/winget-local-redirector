@@ -40,14 +40,14 @@ public sealed class WinGetEndpointIntegrationTests
             "Local\\Evt1",
             "--startup-event=Local\\Evt2",
             "--urls",
-            "https://localhost:50443",
+            "https://localhost:47443",
         ]);
-        Assert.Equal(["--urls", "https://localhost:50443"], filtered);
+        Assert.Equal(["--urls", "https://localhost:47443"], filtered);
 
         IReadOnlyList<string> serverTrayArgs = Program.BuildDetachedTrayArguments(
             @"Local\ReadyEvt",
-            ["--urls", "https://localhost:50443"]);
-        Assert.Equal(["--tray", "--startup-event", @"Local\ReadyEvt", "--urls", "https://localhost:50443"], serverTrayArgs);
+            ["--urls", "https://localhost:47443"]);
+        Assert.Equal(["--tray", "--startup-event", @"Local\ReadyEvt", "--urls", "https://localhost:47443"], serverTrayArgs);
 
         string cmdLine = WingetRedirector.Core.DetachedProcessLauncher.BuildCommandLine(
             @"C:\Program Files\My App\WingetRedirector.Server.exe",
@@ -55,8 +55,8 @@ public sealed class WinGetEndpointIntegrationTests
         Assert.Equal(@"""C:\Program Files\My App\WingetRedirector.Server.exe"" --tray ""a b\\""", cmdLine);
 
         IReadOnlyList<string> launcherArgs = WingetRedirector.Tray.Program.BuildTrayArguments(
-            ["--tray", "--urls", "https://localhost:50443"]);
-        Assert.Equal(["--tray", "--urls", "https://localhost:50443"], launcherArgs);
+            ["--tray", "--urls", "https://localhost:47443"]);
+        Assert.Equal(["--tray", "--urls", "https://localhost:47443"], launcherArgs);
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"wlr-tray-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -193,7 +193,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // 1. /information
             string infoRaw = await client.GetStringAsync("/information", ct);
@@ -338,7 +338,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? first = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.YamlApp", ct);
             Assert.NotNull(first?.Data);
@@ -471,7 +471,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // Search picks up PackageName, Publisher, Tag, and Version from the artifact YAML.
             HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
@@ -606,7 +606,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
             {
@@ -703,7 +703,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Mismatch", ct);
             Assert.NotNull(manifest?.Data);
@@ -782,7 +782,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto
             {
@@ -811,9 +811,9 @@ public sealed class WinGetEndpointIntegrationTests
     [Fact]
     public async Task ExplicitPackageAndSecurityPolicies_IsolateBadDiscoveryEnforceAuthAndValidateUrls()
     {
-        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("http://localhost:50443"));
-        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("https://0.0.0.0:50443"));
-        Program.ValidateLoopbackHttpsUrls("https://localhost:50443;https://127.0.0.1:50444");
+        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("http://localhost:47443"));
+        Assert.Throws<InvalidOperationException>(() => Program.ValidateLoopbackHttpsUrls("https://0.0.0.0:47443"));
+        Program.ValidateLoopbackHttpsUrls("https://localhost:47443;https://127.0.0.1:47444");
 
         byte[] payload = Encoding.UTF8.GetBytes("healthy-package-bytes");
         string expectedSha = Convert.ToHexStringLower(SHA256.HashData(payload));
@@ -919,7 +919,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // /information remains open; protected routes require CallerHeaderSecret
             HttpResponseMessage infoResp = await client.GetAsync("/information", ct);
@@ -947,7 +947,7 @@ public sealed class WinGetEndpointIntegrationTests
 
             // Stock winget downloads InstallerUrl WITHOUT Windows-Package-Manager header; signed query token authorizes it.
             using HttpClient anonymousClient = app.GetTestClient();
-            anonymousClient.BaseAddress = new Uri("https://localhost:50443/");
+            anonymousClient.BaseAddress = new Uri("https://localhost:47443/");
             byte[] signedDownload = await anonymousClient.GetByteArrayAsync(healthyInstaller.InstallerUrl, ct);
             Assert.Equal(expectedSha, Convert.ToHexStringLower(SHA256.HashData(signedDownload)));
 
@@ -1106,7 +1106,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // Both explicit packages share ManifestArtifactName+ArtifactYamlPath without cross-contamination.
             ManifestSingleResponseDto? alpha = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Alpha", ct);
@@ -1257,7 +1257,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.ReleaseFilter", ct);
             Assert.NotNull(manifest?.Data);
@@ -1344,7 +1344,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? mainManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.MainPattern", ct);
             ManifestSingleResponseDto? previewManifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.PreviewPattern", ct);
@@ -1451,7 +1451,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? strict = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.StrictStages", ct);
             ManifestSingleResponseDto? permissive = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.AllowWarnings", ct);
@@ -1693,7 +1693,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // Ambiguous setup.exe across dropA and dropB is rejected (204 No Content), not arbitrarily selected.
             HttpResponseMessage ambigResp = await client.GetAsync("/packageManifests/Contoso.Ambiguous", ct);
@@ -1785,7 +1785,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             HttpResponseMessage searchResp = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/manifestSearch", new ManifestSearchRequestDto { FetchAllManifests = true }, ct);
             Assert.Equal(HttpStatusCode.NoContent, searchResp.StatusCode);
@@ -1901,7 +1901,7 @@ public sealed class WinGetEndpointIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             // 1.28.0 returns both portable + font installers and DesiredStateConfiguration.
             using (var req128 = new HttpRequestMessage(HttpMethod.Get, "/packageManifests/Contoso.DscTool"))

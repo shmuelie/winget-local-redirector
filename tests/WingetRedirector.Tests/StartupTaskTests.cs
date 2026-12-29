@@ -58,7 +58,7 @@ public sealed class StartupTaskTests : IDisposable
             AppVersion: "0.7.1",
             ServerRunning: true,
             CertificateStatus: HttpsCertificateStatus.Trusted,
-            ServerUrl: "https://localhost:50443",
+            ServerUrl: "https://localhost:47443",
             PackageCount: 1,
             SourceCount: 0,
             InspectedEntryCount: 0,

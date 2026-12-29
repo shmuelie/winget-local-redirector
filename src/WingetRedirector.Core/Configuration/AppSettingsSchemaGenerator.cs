@@ -382,7 +382,7 @@ public static class AppSettingsSchemaGenerator
         }
 
         SetDefault(props, "SourceIdentifier", "Local.AdoRedirector");
-        SetDefault(props, "Port", 50443);
+        SetDefault(props, "Port", RedirectorOptions.DefaultPort);
         SetDefault(props, "DefaultOrganization", "https://dev.azure.com/myorg/");
         SetDefault(props, "DefaultTenantId", "organizations");
         SetDefault(props, "BuildsPerPackage", 5);

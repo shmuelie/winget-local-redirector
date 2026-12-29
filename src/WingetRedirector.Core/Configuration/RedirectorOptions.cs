@@ -4,9 +4,11 @@ public sealed class RedirectorOptions
 {
     public const string SectionName = "Redirector";
 
+    public const int DefaultPort = 47443;
+
     public string SourceIdentifier { get; set; } = "Local.AdoRedirector";
 
-    public int Port { get; set; } = 50443;
+    public int Port { get; set; } = DefaultPort;
 
     public string DefaultOrganization { get; set; } = "https://dev.azure.com/myorg/";
 

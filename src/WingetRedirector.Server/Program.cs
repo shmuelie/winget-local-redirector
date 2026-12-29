@@ -134,8 +134,11 @@ public static partial class Program
             }
             catch (Exception ex)
             {
-                TryWriteStartupError(ex);
-                Console.Error.WriteLine($"WinGet Local Redirector failed to start: {ex.Message}");
+                int port = consoleApp is not null ? ResolveConfiguredPort(consoleApp) : RedirectorOptions.DefaultPort;
+                StartupErrorInfo errorInfo = ServerStartupDiagnostics.Classify(ex, port);
+                consoleApp?.Logger.LogCritical(ex, "WinGet Local Redirector failed to start: {Details}", errorInfo.DetailedMessage);
+                TryWriteStartupError(ex, errorInfo.DetailedMessage);
+                Console.Error.WriteLine($"WinGet Local Redirector failed to start: {errorInfo.DetailedMessage}");
                 return 1;
             }
             finally
@@ -190,10 +193,24 @@ public static partial class Program
                 certificateManager: trayCertManager);
 
             HttpsCertificateCheckResult certCheck = trayCertManager.Inspect(trayApp.Configuration);
+            StartupErrorInfo? initialStartupError = null;
             if (certCheck.Status is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured)
             {
-                trayApp.StartAsync().GetAwaiter().GetResult();
-                initialServerRunning = true;
+                try
+                {
+                    trayApp.StartAsync().GetAwaiter().GetResult();
+                    initialServerRunning = true;
+                }
+                catch (Exception ex)
+                {
+                    int port = ResolveConfiguredPort(trayApp);
+                    initialStartupError = ServerStartupDiagnostics.Classify(ex, port);
+                    trayApp.Logger.LogError(
+                        ex,
+                        "Starting tray host in degraded mode because Kestrel failed to start on port {Port}: {Details}",
+                        port,
+                        initialStartupError.DetailedMessage);
+                }
             }
             else
             {
@@ -230,7 +247,8 @@ public static partial class Program
                         throw;
                     }
                 },
-                certificateManager: trayCertManager);
+                certificateManager: trayCertManager,
+                initialStartupError: initialStartupError);
 
             SignalStartupEvent(startupEventName);
             context.RunMessageLoop();
@@ -556,8 +574,8 @@ public static partial class Program
             {
                 int port = initialPolicyStatus.EnforcedPort
                     ?? (initialPolicyStatus.AllowUserConfig
-                        ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? 50443
-                        : 50443);
+                        ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? RedirectorOptions.DefaultPort
+                        : RedirectorOptions.DefaultPort);
                 HttpsCertificateManager certMgr = certificateManager ?? new HttpsCertificateManager();
                 X509Certificate2? devCert = certMgr.FindAspNetDevCertificate(out _);
                 builder.WebHost.ConfigureKestrel(kestrel =>
@@ -659,7 +677,19 @@ public static partial class Program
         }
     }
 
-    private static void TryWriteStartupError(Exception ex)
+    internal static int ResolveConfiguredPort(WebApplication app)
+    {
+        try
+        {
+            return app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue.Port;
+        }
+        catch
+        {
+            return app.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? RedirectorOptions.DefaultPort;
+        }
+    }
+
+    private static void TryWriteStartupError(Exception ex, string? detail = null)
     {
         try
         {
@@ -668,7 +698,8 @@ public static partial class Program
             {
                 Directory.CreateDirectory(dir);
             }
-            File.AppendAllText(DefaultLogFilePath, $"{DateTimeOffset.UtcNow:O} [Critical] Startup failed: {ex}{Environment.NewLine}");
+            string summary = string.IsNullOrWhiteSpace(detail) ? string.Empty : $"{detail}{Environment.NewLine}";
+            File.AppendAllText(DefaultLogFilePath, $"{DateTimeOffset.UtcNow:O} [Critical] Startup failed: {summary}{ex}{Environment.NewLine}");
         }
         catch (Exception logEx) when (logEx is IOException or UnauthorizedAccessException)
         {

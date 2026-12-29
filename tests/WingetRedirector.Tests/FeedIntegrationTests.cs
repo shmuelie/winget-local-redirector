@@ -287,7 +287,7 @@ public sealed class FeedIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
             client.DefaultRequestHeaders.Add("Windows-Package-Manager", "feed-secret");
 
             // 1. /manifestSearch surfaces Contoso.NuGetTool + auto-discovered npm binary, skipping Contoso.PureLib
@@ -314,7 +314,7 @@ public sealed class FeedIntegrationTests
 
             // Anonymous download (stock winget behavior) with HMAC signature succeeds and matches SHA256
             using HttpClient anonClient = app.GetTestClient();
-            anonClient.BaseAddress = new Uri("https://localhost:50443/");
+            anonClient.BaseAddress = new Uri("https://localhost:47443/");
             byte[] downloadedZip = await anonClient.GetByteArrayAsync(x64Zip.InstallerUrl, ct);
             Assert.Equal(x64Zip.InstallerSha256, Convert.ToHexStringLower(SHA256.HashData(downloadedZip)));
 
@@ -452,7 +452,7 @@ public sealed class FeedIntegrationTests
             CancellationToken ct = TestContext.Current.CancellationToken;
             await app.StartAsync(ct);
             using HttpClient client = app.GetTestClient();
-            client.BaseAddress = new Uri("https://localhost:50443/");
+            client.BaseAddress = new Uri("https://localhost:47443/");
 
             ManifestSingleResponseDto? v2Manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Tool.V2", ct);
             ManifestSingleResponseDto? v3Manifest = await client.GetFromJsonAsync<ManifestSingleResponseDto>("/packageManifests/Contoso.Tool.V3", ct);

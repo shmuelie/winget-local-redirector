@@ -35,7 +35,7 @@ public sealed class DscResourceTests : IDisposable
               "$schema": "https://example.invalid/appsettings.schema.json",
               "Logging": { "LogLevel": { "Default": "Warning" } },
               "Redirector": {
-                "Port": 50443,
+                "Port": 47443,
                 "DefaultOrganization": "https://dev.azure.com/contoso/",
                 "CallerHeaderSecret": "initial-secret",
                 "Packages": [
@@ -53,27 +53,27 @@ public sealed class DscResourceTests : IDisposable
         // Test detects drift only on requested fields.
         (int testExit, string testOut, string testErr) = RunDsc(
             ["settings", "test", "--config", _configPath],
-            """{"Port": 50444, "BuildsPerPackage": 12}""");
+            """{"Port": 47444, "BuildsPerPackage": 12}""");
         Assert.Equal(DscHostExitCodes.Success, testExit);
         Assert.Equal(string.Empty, testErr);
         string[] testLines = SplitLines(testOut);
         Assert.Equal(2, testLines.Length);
         JsonObject testState = JsonNode.Parse(testLines[0])!.AsObject();
         Assert.False(testState["_inDesiredState"]!.GetValue<bool>());
-        Assert.Equal(50443, testState["Port"]!.GetValue<int>());
+        Assert.Equal(47443, testState["Port"]!.GetValue<int>());
         JsonArray testDiff = JsonNode.Parse(testLines[1])!.AsArray();
         Assert.Equal(["Port", "BuildsPerPackage"], testDiff.Select(n => n!.GetValue<string>()).ToArray());
 
         // Set applies partial update without touching Logging, $schema, or Packages.
         (int setExit, string setOut, string setErr) = RunDsc(
             ["settings", "set", "--config", _configPath],
-            """{"Port": 50444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
+            """{"Port": 47444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
         Assert.Equal(DscHostExitCodes.Success, setExit);
         Assert.Equal(string.Empty, setErr);
         string[] setLines = SplitLines(setOut);
         Assert.Equal(2, setLines.Length);
         JsonObject afterState = JsonNode.Parse(setLines[0])!.AsObject();
-        Assert.Equal(50444, afterState["Port"]!.GetValue<int>());
+        Assert.Equal(47444, afterState["Port"]!.GetValue<int>());
         Assert.Equal(12, afterState["BuildsPerPackage"]!.GetValue<int>());
         Assert.False(afterState.ContainsKey("CallerHeaderSecret"));
         Assert.False(afterState.ContainsKey("ConfigPath"));
@@ -87,7 +87,7 @@ public sealed class DscResourceTests : IDisposable
         // Second set is an idempotent no-op.
         (int set2Exit, string set2Out, _) = RunDsc(
             ["settings", "set", "--config", _configPath],
-            """{"Port": 50444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
+            """{"Port": 47444, "BuildsPerPackage": 12, "CallerHeaderSecret": null}""");
         Assert.Equal(DscHostExitCodes.Success, set2Exit);
         Assert.Empty(JsonNode.Parse(SplitLines(set2Out)[1])!.AsArray());
     }
@@ -299,7 +299,7 @@ public sealed class DscResourceTests : IDisposable
     [Fact]
     public void ValidationAndInputErrors_FailClosedWithoutModifyingConfig()
     {
-        File.WriteAllText(_configPath, """{"Redirector":{"Port":50443}}""");
+        File.WriteAllText(_configPath, """{"Redirector":{"Port":47443}}""");
         string before = File.ReadAllText(_configPath);
 
         (int invalidPortExit, _, string invalidPortErr) = RunDsc(
@@ -331,7 +331,7 @@ public sealed class DscResourceTests : IDisposable
     [Fact]
     public void SetWithWhatIf_ComputesDiffAndValidatesWithoutModifyingDisk()
     {
-        File.WriteAllText(_configPath, """{"Redirector":{"Port":50443}}""");
+        File.WriteAllText(_configPath, """{"Redirector":{"Port":47443}}""");
         string before = File.ReadAllText(_configPath);
 
         (int whatIfExit, string whatIfOut, string whatIfErr) = RunDsc(

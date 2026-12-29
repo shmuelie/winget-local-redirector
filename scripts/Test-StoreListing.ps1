@@ -1112,7 +1112,7 @@ function Invoke-StoreListingSelfTests {
 
         # 3. HTML & URL in description rejected
         $o = New-BaseListingObj
-        $o.listings['en-US'].description = 'Visit https://localhost:50443 and <b>click</b>.'
+        $o.listings['en-US'].description = 'Visit https://localhost:47443 and <b>click</b>.'
         & $writeListing $o
         $r3 = Invoke-StoreListingValidation -Root $temp -ListingFile $listingFile -ExpectedVersion '1.0.0' -SkipFfprobe
         if ($r3.Passed -or ($r3.Errors -join ' ') -notmatch 'HTML' -or ($r3.Errors -join ' ') -notmatch 'URL') { throw 'SelfTest 3 (HTML/URL in description) should fail.' }

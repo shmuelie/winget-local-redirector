@@ -91,7 +91,7 @@ public sealed class AppSettingsSchemaTests
               "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
               "Redirector": {
                 "SourceIdentifier": "Local.AdoRedirector",
-                "Port": 50443,
+                "Port": 47443,
                 "DefaultOrganization": "https://dev.azure.com/contoso/",
                 "DefaultTenantId": "organizations",
                 "BuildsPerPackage": 5,

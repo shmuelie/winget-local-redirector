@@ -25,8 +25,27 @@ WinGet rejects untrusted localhost HTTPS certificates. Either:
 Verify the server is reachable over HTTPS:
 
 ```powershell
-Invoke-RestMethod https://localhost:50443/information
+Invoke-RestMethod https://localhost:47443/information
 ```
+
+### Server fails to start with `SocketException (10013)` or port blocked by Windows
+
+Windows services such as Hyper-V, WSL2, Docker Desktop, and Windows Sandbox (`hns` / `winnat`) reserve random excluded TCP port blocks inside the Windows dynamic port range (`49152`–`65535`). If your configured `Redirector:Port` (for example the legacy `50443` port) falls inside an excluded range, Kestrel fails to bind with `SocketException (10013 / WSAEACCES)` and the system tray stays running in degraded mode.
+
+1. Inspect currently excluded TCP port ranges:
+   ```powershell
+   netsh interface ipv4 show excludedportrange protocol=tcp
+   ```
+2. Right-click the tray icon and select **Open User Config** to choose an unblocked port below `49152` (default is `47443`):
+   ```json
+   {
+     "Redirector": {
+       "Port": 47443
+     }
+   }
+   ```
+3. Save `appsettings.json`, then right-click the tray icon and select **Retry Start Server**.
+4. If you changed ports from an earlier registration, update your WinGet source with **Remove from WinGet Sources** followed by **Add to WinGet Sources** (or `wlr source remove --elevate && wlr source add --elevate`).
 
 ### Azure DevOps authentication expired or wrong tenant
 
