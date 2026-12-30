@@ -56,6 +56,10 @@ public sealed partial class DscSettingsResource
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [DscSchemaProperty(Description = "Path to the local JSON metadata/hash cache file.")]
     public string? MetadataCachePath { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Optional custom localhost HTTPS certificate configuration (Windows certificate store thumbprint/subject, PFX, or PEM cert+key).")]
+    public HttpsCertificateConfig? HttpsCertificate { get; set; }
 }
 
 [DscResourceSchema(
@@ -109,6 +113,10 @@ public sealed partial class DscConfigResource
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [DscSchemaProperty(Description = "Path to the local JSON metadata/hash cache file.")]
     public string? MetadataCachePath { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [DscSchemaProperty(Description = "Optional custom localhost HTTPS certificate configuration (Windows certificate store thumbprint/subject, PFX, or PEM cert+key).")]
+    public HttpsCertificateConfig? HttpsCertificate { get; set; }
 
     [DscSchemaProperty(Description = "Explicit Azure Pipelines build artifact package mappings.")]
     public List<PackageMappingConfig>? Packages { get; set; }

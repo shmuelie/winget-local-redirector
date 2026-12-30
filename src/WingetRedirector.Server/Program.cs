@@ -113,18 +113,18 @@ public static partial class Program
                     sharedWindowProvider: null,
                     certificateManager: certManager);
 
-                HttpsCertificateCheckResult certCheck = certManager.Inspect(consoleApp.Configuration);
-                if (certCheck.Status == HttpsCertificateStatus.Missing)
+                HttpsCertificateCheckResult certCheck = InspectEffectiveCertificate(consoleApp, certManager);
+                if (certCheck.Status is HttpsCertificateStatus.Missing or HttpsCertificateStatus.CustomInvalid)
                 {
-                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck.Status);
+                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
                     TryWriteStartupError(new InvalidOperationException(guidance));
                     Console.Error.WriteLine($"WinGet Local Redirector cannot start: {guidance}");
                     return 1;
                 }
 
-                if (certCheck.Status == HttpsCertificateStatus.PresentButUntrusted)
+                if (certCheck.Status is HttpsCertificateStatus.PresentButUntrusted or HttpsCertificateStatus.CustomUntrusted)
                 {
-                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck.Status);
+                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
                     consoleApp.Logger.LogWarning("{Guidance}", guidance);
                     Console.Error.WriteLine($"Warning: {guidance}");
                 }
@@ -192,7 +192,7 @@ public static partial class Program
                 sharedWindowProvider: windowProvider,
                 certificateManager: trayCertManager);
 
-            HttpsCertificateCheckResult certCheck = trayCertManager.Inspect(trayApp.Configuration);
+            HttpsCertificateCheckResult certCheck = InspectEffectiveCertificate(trayApp, trayCertManager);
             StartupErrorInfo? initialStartupError = null;
             if (certCheck.Status is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured)
             {
@@ -214,10 +214,21 @@ public static partial class Program
             }
             else
             {
+                string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
+                if (certCheck.Status is HttpsCertificateStatus.CustomInvalid or HttpsCertificateStatus.CustomUntrusted)
+                {
+                    initialStartupError = new StartupErrorInfo(
+                        ShortStatus: certCheck.Status == HttpsCertificateStatus.CustomUntrusted
+                            ? "Custom HTTPS cert untrusted"
+                            : "Custom HTTPS cert invalid",
+                        DetailedMessage: guidance,
+                        IsPortBindFailure: false);
+                }
+
                 trayApp.Logger.LogWarning(
                     "Starting tray host in degraded mode ({Status}): {Guidance}",
                     certCheck.Status,
-                    HttpsCertificateManager.FormatActionableGuidance(certCheck.Status));
+                    guidance);
             }
 
             context = new TrayApplicationContext(
@@ -238,6 +249,12 @@ public static partial class Program
                         certificateManager: trayCertManager);
                     try
                     {
+                        HttpsCertificateCheckResult retryCheck = InspectEffectiveCertificate(startedApp, trayCertManager);
+                        if (retryCheck.Status is not (HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured))
+                        {
+                            throw new InvalidOperationException(HttpsCertificateManager.FormatActionableGuidance(retryCheck));
+                        }
+
                         await startedApp.StartAsync(ct).ConfigureAwait(false);
                         return startedApp;
                     }
@@ -499,6 +516,8 @@ public static partial class Program
 
         PolicyEnforcementPostConfigureOptions? policyPostConfigure = null;
         EffectivePolicyStatus initialPolicyStatus = EffectivePolicyStatus.None;
+        HttpsCertificateConfig? effectiveHttpsCertConfig = null;
+        IConfiguration? effectiveKestrelConfig = null;
         if (configureBuilder is null)
         {
             builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
@@ -521,6 +540,14 @@ public static partial class Program
             builder.Configuration.GetSection(RedirectorOptions.SectionName).Bind(startupProbe);
             policyPostConfigure.PostConfigure(null, startupProbe);
             initialPolicyStatus = policyPostConfigure.LatestPolicyStatus;
+            effectiveHttpsCertConfig = startupProbe.HttpsCertificate?.Clone();
+
+            // When MDM locks AllowUserConfig=false, do not honor user-file Kestrel:Certificates:Default or Kestrel:Endpoints;
+            // only allow machine-managed policy JSON Kestrel settings (if present).
+            effectiveKestrelConfig = BuildEffectiveKestrelConfiguration(
+                builder.Configuration,
+                initialPolicyStatus.AllowUserConfig,
+                policyMachineJsonPath);
 
             builder.Services.AddSingleton<IPostConfigureOptions<RedirectorOptions>>(policyPostConfigure);
             builder.Services.AddSingleton(policyPostConfigure);
@@ -559,9 +586,12 @@ public static partial class Program
 
         if (configureBuilder is null)
         {
-            ValidateKestrelEndpointsConfig(builder.Configuration);
+            IConfiguration kestrelConfig = effectiveKestrelConfig ?? builder.Configuration;
+            ValidateKestrelEndpointsConfig(kestrelConfig);
 
             bool portEnforcedByPolicy = initialPolicyStatus.EnforcedPort.HasValue || !initialPolicyStatus.AllowUserConfig;
+            bool hasExplicitKestrelEndpoints = !portEnforcedByPolicy
+                && kestrelConfig.GetSection("Kestrel:Endpoints").GetChildren().Any();
             string? effectiveUrls = portEnforcedByPolicy
                 ? null
                 : builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)
@@ -570,21 +600,27 @@ public static partial class Program
             {
                 ValidateLoopbackHttpsUrls(effectiveUrls);
             }
-            else if (portEnforcedByPolicy || !builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
+
+            HttpsCertificateManager certMgr = certificateManager ?? new HttpsCertificateManager();
+            X509Certificate2? resolvedCert = certMgr.ResolveServerCertificate(
+                kestrelConfig,
+                effectiveHttpsCertConfig,
+                allowKestrelConfig: true,
+                out HttpsCertificateCheckResult certResult);
+
+            if (string.IsNullOrWhiteSpace(effectiveUrls) && !hasExplicitKestrelEndpoints)
             {
                 int port = initialPolicyStatus.EnforcedPort
                     ?? (initialPolicyStatus.AllowUserConfig
                         ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? RedirectorOptions.DefaultPort
                         : RedirectorOptions.DefaultPort);
-                HttpsCertificateManager certMgr = certificateManager ?? new HttpsCertificateManager();
-                X509Certificate2? devCert = certMgr.FindAspNetDevCertificate(out _);
                 builder.WebHost.ConfigureKestrel(kestrel =>
                 {
                     kestrel.Listen(IPAddress.Loopback, port, listen =>
                     {
-                        if (devCert is not null)
+                        if (resolvedCert is not null)
                         {
-                            listen.UseHttps(devCert);
+                            listen.UseHttps(resolvedCert);
                         }
                         else
                         {
@@ -593,9 +629,9 @@ public static partial class Program
                     });
                     kestrel.Listen(IPAddress.IPv6Loopback, port, listen =>
                     {
-                        if (devCert is not null)
+                        if (resolvedCert is not null)
                         {
-                            listen.UseHttps(devCert);
+                            listen.UseHttps(resolvedCert);
                         }
                         else
                         {
@@ -604,6 +640,21 @@ public static partial class Program
                     });
                 });
             }
+            else if (resolvedCert is not null
+                && (effectiveHttpsCertConfig is { HasAnySetting: true }
+                    || !string.IsNullOrWhiteSpace(effectiveUrls)))
+            {
+                builder.WebHost.ConfigureKestrel(kestrel =>
+                {
+                    kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = resolvedCert);
+                });
+            }
+            else
+            {
+                resolvedCert?.Dispose();
+            }
+
+            builder.Services.AddSingleton(certResult);
         }
 
         WebApplication app = builder.Build();
@@ -675,6 +726,45 @@ public static partial class Program
                 throw new InvalidOperationException($"Non-loopback server URL '{rawUrl}' is rejected. Binding is restricted to loopback addresses.");
             }
         }
+    }
+
+    internal static IConfiguration BuildEffectiveKestrelConfiguration(
+        IConfiguration mergedConfiguration,
+        bool allowUserConfig,
+        string? machinePolicyJsonPath)
+    {
+        if (allowUserConfig)
+        {
+            return mergedConfiguration;
+        }
+
+        ConfigurationBuilder policyOnly = new();
+        if (!string.IsNullOrWhiteSpace(machinePolicyJsonPath) && File.Exists(machinePolicyJsonPath))
+        {
+            policyOnly.AddJsonFile(machinePolicyJsonPath, optional: true, reloadOnChange: false);
+        }
+
+        return policyOnly.Build();
+    }
+
+    internal static HttpsCertificateCheckResult InspectEffectiveCertificate(
+        WebApplication app,
+        HttpsCertificateManager certificateManager)
+    {
+        HttpsCertificateCheckResult? startupCheck = app.Services.GetService<HttpsCertificateCheckResult>();
+        if (startupCheck is not null)
+        {
+            return startupCheck;
+        }
+
+        RedirectorOptions opts = app.Services.GetRequiredService<IOptionsMonitor<RedirectorOptions>>().CurrentValue;
+        EffectivePolicyStatus policyStatus = app.Services.GetService<PolicyEnforcementPostConfigureOptions>()?.LatestPolicyStatus
+            ?? EffectivePolicyStatus.None;
+        IConfiguration kestrelConfig = BuildEffectiveKestrelConfiguration(
+            app.Configuration,
+            policyStatus.AllowUserConfig,
+            policyStatus.EffectivePolicyConfigPath);
+        return certificateManager.Inspect(kestrelConfig, opts.HttpsCertificate, allowKestrelConfig: true);
     }
 
     internal static int ResolveConfiguredPort(WebApplication app)

@@ -39,6 +39,11 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
             failures.Add("Redirector:MaxInspectedCacheEntries must be at least 1.");
         }
 
+        if (options.HttpsCertificate is not null)
+        {
+            ValidateHttpsCertificate(options.HttpsCertificate, failures);
+        }
+
         for (int i = 0; i < options.Packages.Count; i++)
         {
             PackageMappingConfig pkg = options.Packages[i];
@@ -459,4 +464,61 @@ internal sealed class RedirectorOptionsValidator : IValidateOptions<RedirectorOp
 
     private static bool HasBlankEntries(IReadOnlyList<string>? values)
         => values is not null && values.Any(string.IsNullOrWhiteSpace);
+
+    private static void ValidateHttpsCertificate(HttpsCertificateConfig cert, List<string> failures)
+    {
+        if (!cert.HasAnySetting)
+        {
+            return;
+        }
+
+        const string prefix = "Redirector:HttpsCertificate";
+        bool hasThumbprint = !string.IsNullOrWhiteSpace(cert.Thumbprint);
+        bool hasSubject = !string.IsNullOrWhiteSpace(cert.Subject);
+        bool hasStore = !string.IsNullOrWhiteSpace(cert.Store);
+        bool hasLocation = !string.IsNullOrWhiteSpace(cert.Location);
+        bool hasPath = !string.IsNullOrWhiteSpace(cert.Path);
+        bool hasKeyPath = !string.IsNullOrWhiteSpace(cert.KeyPath);
+        bool hasPasswordEnv = !string.IsNullOrWhiteSpace(cert.PasswordEnvironmentVariable);
+
+        bool hasStoreOption = hasThumbprint || hasSubject || hasStore || hasLocation;
+        bool hasFileOption = hasPath || hasKeyPath || hasPasswordEnv;
+
+        if (!hasThumbprint && !hasSubject && !hasPath)
+        {
+            failures.Add($"{prefix} must specify one of Thumbprint, Subject, or Path.");
+        }
+
+        if (hasStoreOption && hasFileOption)
+        {
+            failures.Add($"{prefix} cannot combine Windows certificate store options (Thumbprint/Subject/Store/Location) with file options (Path/KeyPath/PasswordEnvironmentVariable).");
+        }
+
+        if (hasThumbprint && hasSubject)
+        {
+            failures.Add($"{prefix} cannot specify both Thumbprint and Subject.");
+        }
+
+        if ((hasKeyPath || hasPasswordEnv) && !hasPath)
+        {
+            failures.Add($"{prefix}:Path is required when KeyPath or PasswordEnvironmentVariable is specified.");
+        }
+
+        if (hasLocation
+            && !cert.Location!.Trim().Equals("CurrentUser", StringComparison.OrdinalIgnoreCase)
+            && !cert.Location!.Trim().Equals("LocalMachine", StringComparison.OrdinalIgnoreCase))
+        {
+            failures.Add($"{prefix}:Location ('{cert.Location}') must be 'CurrentUser' or 'LocalMachine'.");
+        }
+
+        if (hasThumbprint)
+        {
+            string normalized = HttpsCertificateManager.NormalizeThumbprint(cert.Thumbprint!);
+            if ((normalized.Length != 40 && normalized.Length != 64)
+                || !normalized.All(Uri.IsHexDigit))
+            {
+                failures.Add($"{prefix}:Thumbprint ('{cert.Thumbprint}') must be a valid 40-character SHA-1 or 64-character SHA-256 hexadecimal thumbprint.");
+            }
+        }
+    }
 }

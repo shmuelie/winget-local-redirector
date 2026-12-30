@@ -28,6 +28,7 @@ internal sealed partial class CacheJsonContext : JsonSerializerContext;
     ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(RedirectorOptions))]
+[JsonSerializable(typeof(HttpsCertificateConfig))]
 [JsonSerializable(typeof(PackageMappingConfig))]
 [JsonSerializable(typeof(PipelineSourceConfig))]
 [JsonSerializable(typeof(FeedPackageConfig))]

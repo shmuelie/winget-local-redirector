@@ -44,6 +44,8 @@
       <string id="Pol_CallerHeaderSecret_Help">Enforces Redirector:CallerHeaderSecret required in the Windows-Package-Manager header and used to HMAC-sign artifact download URLs.</string>
       <string id="Pol_MetadataCachePath">Metadata cache file path</string>
       <string id="Pol_MetadataCachePath_Help">Enforces Redirector:MetadataCachePath (environment variables such as %LOCALAPPDATA% are expanded).</string>
+      <string id="Pol_HttpsCertificateJson">Custom HTTPS certificate JSON</string>
+      <string id="Pol_HttpsCertificateJson_Help">JSON object enforcing Redirector:HttpsCertificate (Windows certificate store Thumbprint/Subject with Store/Location, or PFX/PEM Path, KeyPath, and PasswordEnvironmentVariable).</string>
 
       <string id="Pol_ConfigJson">Unified Redirector configuration JSON</string>
       <string id="Pol_ConfigJson_Help">JSON object containing Redirector settings and collections (either direct Redirector properties or wrapped in a top-level Redirector property).</string>
@@ -94,6 +96,9 @@
       </presentation>
       <presentation id="Pres_MetadataCachePath">
         <textBox refId="MetadataCachePath_Text"><label>MetadataCachePath:</label></textBox>
+      </presentation>
+      <presentation id="Pres_HttpsCertificateJson">
+        <textBox refId="HttpsCertificateJson_Text"><label>HttpsCertificateJson:</label></textBox>
       </presentation>
       <presentation id="Pres_ConfigJson">
         <textBox refId="ConfigJson_Text"><label>ConfigJson:</label></textBox>

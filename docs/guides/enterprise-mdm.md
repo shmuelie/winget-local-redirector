@@ -24,7 +24,7 @@ Two independent MDM lockdown switches control user overrides:
 
 | Registry Value (`REG_DWORD`) | Default | Effect when set to `0` |
 |---|---|---|
-| `AllowUserConfig` | `1` (enabled) | Ignores user scalar overrides (`Port`, `SourceIdentifier`, `DefaultOrganization`, `RequireBranchFilter`, etc.) from `%APPDATA%`, environment variables, and CLI arguments. |
+| `AllowUserConfig` | `1` (enabled) | Ignores user scalar overrides (`Port`, `SourceIdentifier`, `DefaultOrganization`, `RequireBranchFilter`, `HttpsCertificate`, and user-file `Kestrel` certificate settings) from `%APPDATA%`, environment variables, and CLI arguments. |
 | `AllowUserSources` | `1` (enabled) | Ignores user-defined packages and sources so only policy-approved catalogs are served. |
 
 Malformed policy JSON, invalid policy DWORD types, or a missing/unreadable `PolicyConfigPath` **fail closed** at startup with actionable diagnostics rather than falling back to unrestricted user configuration. `CallerHeaderSecret` is never logged.

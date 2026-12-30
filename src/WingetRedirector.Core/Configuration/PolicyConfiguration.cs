@@ -97,6 +97,8 @@ internal sealed class PolicyLayerData
     public bool HasCallerHeaderSecret { get; set; }
     public bool? RequireBranchFilter { get; set; }
     public string? MetadataCachePath { get; set; }
+    public HttpsCertificateConfig? HttpsCertificate { get; set; }
+    public bool HasHttpsCertificate { get; set; }
 
     public List<PackageMappingConfig>? Packages { get; set; }
     public List<PipelineSourceConfig>? PipelineSources { get; set; }
@@ -121,6 +123,7 @@ internal sealed class PolicyLayerData
         || HasCallerHeaderSecret
         || RequireBranchFilter.HasValue
         || MetadataCachePath is not null
+        || HasHttpsCertificate
         || Packages is not null
         || PipelineSources is not null
         || FeedPackages is not null
@@ -333,6 +336,13 @@ public static class PolicyConfigurationResolver
         }
         if (TryGetBool(values, "RequireBranchFilter", layerName, out bool reqBranch)) layer.RequireBranchFilter = reqBranch;
         if (TryGetString(values, "MetadataCachePath", layerName, out string? cachePath)) layer.MetadataCachePath = cachePath;
+        if (TryGetString(values, "HttpsCertificateJson", layerName, out string? certJson))
+        {
+            layer.HasHttpsCertificate = true;
+            layer.HttpsCertificate = string.IsNullOrWhiteSpace(certJson)
+                ? null
+                : ParseJsonObject(certJson!, DscJsonContext.Default.HttpsCertificateConfig, $"{layerName}:HttpsCertificateJson");
+        }
 
         if (TryGetString(values, "PackagesJson", layerName, out string? pkgsJson))
             layer.Packages = ParseJsonCollection(pkgsJson!, DscJsonContext.Default.ListPackageMappingConfig, $"{layerName}:PackagesJson");
@@ -428,6 +438,13 @@ public static class PolicyConfigurationResolver
         }
         if (TryGetJsonBool(target, "RequireBranchFilter", sourceLabel, out bool rbf)) layer.RequireBranchFilter = rbf;
         if (TryGetJsonString(target, "MetadataCachePath", sourceLabel, out string? mcp)) layer.MetadataCachePath = mcp;
+        if (TryFindProperty(target, "HttpsCertificate", out JsonNode? certNode))
+        {
+            layer.HasHttpsCertificate = true;
+            layer.HttpsCertificate = certNode is null
+                ? null
+                : ParseJsonNodeObject(certNode, DscJsonContext.Default.HttpsCertificateConfig, $"{sourceLabel}:HttpsCertificate");
+        }
 
         if (TryFindProperty(target, "Packages", out JsonNode? pkgsNode) && pkgsNode is not null)
             layer.Packages = ParseJsonNodeCollection(pkgsNode, DscJsonContext.Default.ListPackageMappingConfig, $"{sourceLabel}:Packages");
@@ -459,6 +476,7 @@ public static class PolicyConfigurationResolver
         if (layer.HasCallerHeaderSecret) target.CallerHeaderSecret = layer.CallerHeaderSecret;
         if (layer.RequireBranchFilter.HasValue) target.RequireBranchFilter = layer.RequireBranchFilter.Value;
         if (layer.MetadataCachePath is not null) target.MetadataCachePath = Environment.ExpandEnvironmentVariables(layer.MetadataCachePath);
+        if (layer.HasHttpsCertificate) target.HttpsCertificate = layer.HttpsCertificate?.Clone();
 
         if (layer.Packages is not null) MergeByKey(target.Packages, layer.Packages, p => p.PackageIdentifier.Trim());
         if (layer.PipelineSources is not null) MergeByKey(target.PipelineSources, layer.PipelineSources, BuildPipelineSourceKey);
@@ -493,6 +511,8 @@ public static class PolicyConfigurationResolver
             target.RequireBranchFilter = source.RequireBranchFilter;
         if (!string.Equals(source.MetadataCachePath, defaults.MetadataCachePath, StringComparison.Ordinal))
             target.MetadataCachePath = source.MetadataCachePath;
+        if (source.HttpsCertificate is { HasAnySetting: true })
+            target.HttpsCertificate = source.HttpsCertificate.Clone();
     }
 
     private static void MergeCollections(RedirectorOptions target, RedirectorOptions incoming)
@@ -563,6 +583,37 @@ public static class PolicyConfigurationResolver
             (s.TagRegex ?? string.Empty).Trim(),
             (s.ReleaseNamePattern ?? string.Empty).Trim(),
             (s.TargetBranch ?? string.Empty).Trim());
+
+    private static T ParseJsonObject<T>(string json, JsonTypeInfo<T> typeInfo, string label)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(json, typeInfo)
+                ?? throw new PolicyConfigurationException($"Policy object '{label}' deserialized to null.");
+        }
+        catch (JsonException ex)
+        {
+            throw new PolicyConfigurationException($"Malformed JSON object in policy '{label}': {ex.Message}", ex);
+        }
+    }
+
+    private static T ParseJsonNodeObject<T>(JsonNode node, JsonTypeInfo<T> typeInfo, string label)
+    {
+        if (node is not JsonObject)
+        {
+            throw new PolicyConfigurationException($"Policy property '{label}' must be a JSON object.");
+        }
+
+        try
+        {
+            return node.Deserialize(typeInfo)
+                ?? throw new PolicyConfigurationException($"Policy object '{label}' deserialized to null.");
+        }
+        catch (JsonException ex)
+        {
+            throw new PolicyConfigurationException($"Invalid JSON object in policy '{label}': {ex.Message}", ex);
+        }
+    }
 
     private static List<T> ParseJsonCollection<T>(string json, JsonTypeInfo<List<T>> typeInfo, string label)
     {
@@ -790,6 +841,7 @@ public sealed class PolicyEnforcementPostConfigureOptions(
         target.CallerHeaderSecret = source.CallerHeaderSecret;
         target.RequireBranchFilter = source.RequireBranchFilter;
         target.MetadataCachePath = source.MetadataCachePath;
+        target.HttpsCertificate = source.HttpsCertificate?.Clone();
 
         target.Packages = source.Packages;
         target.PipelineSources = source.PipelineSources;
