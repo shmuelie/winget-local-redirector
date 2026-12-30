@@ -110,6 +110,7 @@ jobs:
               'images/favicon.svg',
               'images/apple-touch-icon.png',
               'images/screenshots/',
+              '<ms-store-badge',
               'public/share.js'
           )) {
               if (-not $indexHtml.Contains($needle)) {
@@ -198,6 +199,7 @@ jobs:
               'images/favicon.svg',
               'images/apple-touch-icon.png',
               'images/screenshots/',
+              '<ms-store-badge',
               'public/share.js'
           )) {
               if (-not $indexHtml.Contains($needle)) {

@@ -8,6 +8,9 @@ description: Localhost Native AOT WinGet REST Source (1.28.0) for Azure Pipeline
 
 A lightweight, Native AOT localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a Windows system-tray application. Install and update internal or private packages directly with `winget` using your existing local Windows credentials — **no Personal Access Tokens (PATs) stored in configuration**.
 
+<script type="module" src="https://get.microsoft.com/badge/ms-store-badge.bundled.js"></script>
+<ms-store-badge productid="9PPSMF6G2GCF" window-mode="direct" theme="auto" size="large"></ms-store-badge>
+
 <figure class="app-screenshot">
   <a href="../store/screenshots/01-tray-and-source-setup.png">
     <img src="../store/screenshots/01-tray-and-source-setup.png" alt="Manage the localhost WinGet REST source and source registration from the Windows system tray or wlr CLI." width="1920" height="1080" />

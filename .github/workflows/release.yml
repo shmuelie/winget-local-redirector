@@ -198,7 +198,7 @@ jobs:
             release-assets/*.zip
             release-assets/*.msix
             release-assets/*.appxsym
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
   release:
@@ -379,7 +379,7 @@ jobs:
           path: |
             dist/*.msixupload
             dist/*-store-listing.zip
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
       - name: Generate SHA256SUMS.txt and release notes
