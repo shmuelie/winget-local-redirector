@@ -175,10 +175,11 @@ public sealed class HttpsCertificateTests
             CertificateOperationInProgress: false);
 
         IReadOnlyList<TrayMenuItem> degradedMenu = TrayApplicationContext.BuildMenuItems(degradedState);
-        Assert.Contains("HTTPS certificate required (server stopped)", degradedMenu[0].Text);
+        Assert.Equal("v0.6.0 · Stopped", Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuStatus).Text);
+        Assert.Equal("HTTPS certificate required", Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
         TrayMenuItem installItem = Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
         Assert.True(installItem.IsEnabled);
-        Assert.Equal("Install & Trust HTTPS Certificate", installItem.Text);
+        Assert.Equal("Install & Trust Certificate", installItem.Text);
         Assert.DoesNotContain(degradedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
         Assert.False(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
         Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuOpenConfig).IsEnabled);
@@ -197,8 +198,8 @@ public sealed class HttpsCertificateTests
             LastStartupError = "Port 47443 blocked by Windows",
         };
         IReadOnlyList<TrayMenuItem> portBlockedMenu = TrayApplicationContext.BuildMenuItems(portBlockedState);
-        Assert.Contains("Port 47443 blocked by Windows (server stopped)", portBlockedMenu[0].Text);
-        Assert.DoesNotContain("HTTPS certificate required", portBlockedMenu[0].Text);
+        Assert.Equal("v0.6.0 · Stopped", Assert.Single(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuStatus).Text);
+        Assert.Equal("Port 47443 blocked by Windows", Assert.Single(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
         Assert.DoesNotContain(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
         TrayMenuItem retryItem = Assert.Single(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
         Assert.True(retryItem.IsEnabled);
@@ -214,16 +215,29 @@ public sealed class HttpsCertificateTests
             ServerOperationInProgress = true,
         };
         IReadOnlyList<TrayMenuItem> customStoppedMenu = TrayApplicationContext.BuildMenuItems(customStoppedState);
-        Assert.Contains("Server failed to start (server stopped)", customStoppedMenu[0].Text);
-        Assert.DoesNotContain("HTTPS certificate required", customStoppedMenu[0].Text);
+        Assert.Equal("Server failed to start", Assert.Single(customStoppedMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
         TrayMenuItem startingItem = Assert.Single(customStoppedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
         Assert.False(startingItem.IsEnabled);
         Assert.Equal("Starting Server...", startingItem.Text);
 
-        // Running state enables Add to WinGet Sources and displays active URL.
-        var runningState = degradedState with { ServerRunning = true, CertificateStatus = HttpsCertificateStatus.Trusted };
+        // Running state enables Add to WinGet Sources, splits status into compact rows, and strips +commit metadata.
+        var runningState = degradedState with
+        {
+            AppVersion = "0.7.1+c6bff7f8b25f604fe906d4e0f2d3cebe1dab81dd",
+            ServerRunning = true,
+            CertificateStatus = HttpsCertificateStatus.Trusted,
+            InspectedEntryCount = 45,
+            StartupState = AppStartupState.EnabledByPolicy,
+            IsPolicyActive = true,
+            AllowUserConfig = false,
+            AllowUserSources = false,
+        };
         IReadOnlyList<TrayMenuItem> runningMenu = TrayApplicationContext.BuildMenuItems(runningState);
-        Assert.Contains("https://localhost:47443", runningMenu[0].Text);
+        Assert.Equal("v0.7.1 · Running", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatus).Text);
+        Assert.Equal("https://localhost:47443", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
+        Assert.Equal("2 pkgs, 1 source · 45 cached", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatusStats).Text);
+        Assert.Equal("MDM Policy (Locked)", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatusPolicy).Text);
+        Assert.All(runningMenu.Where(m => !m.IsSeparator), item => Assert.InRange(item.Text!.Length, 1, 36));
         Assert.True(Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
         Assert.Equal("WinGet Local Redirector (https://localhost:47443)", TrayApplicationContext.FormatTrayTooltip(true, "https://localhost:47443", HttpsCertificateStatus.Trusted));
     }

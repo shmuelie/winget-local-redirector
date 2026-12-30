@@ -311,12 +311,12 @@ public sealed class PolicyConfigurationTests : IDisposable
             "0.7.1", true, HttpsCertificateStatus.Trusted, "https://localhost:47443", 2, 1, 0, false, false,
             IsPolicyActive: true, AllowUserConfig: true, AllowUserSources: true);
         IReadOnlyList<TrayMenuItem> items1 = TrayApplicationContext.BuildMenuItems(activeUnlocked);
-        Assert.Contains("MDM Policy", items1[0].Text, StringComparison.Ordinal);
+        Assert.Equal("MDM Policy", Assert.Single(items1, i => i.Id == TrayApplicationContext.MenuStatusPolicy).Text);
         Assert.True(Assert.Single(items1, i => i.Id == TrayApplicationContext.MenuOpenConfig).IsEnabled);
 
         var fullyLocked = activeUnlocked with { AllowUserConfig = false, AllowUserSources = false };
         IReadOnlyList<TrayMenuItem> items2 = TrayApplicationContext.BuildMenuItems(fullyLocked);
-        Assert.Contains("MDM Policy (locked)", items2[0].Text, StringComparison.Ordinal);
+        Assert.Equal("MDM Policy (Locked)", Assert.Single(items2, i => i.Id == TrayApplicationContext.MenuStatusPolicy).Text);
         TrayMenuItem openCfg = Assert.Single(items2, i => i.Id == TrayApplicationContext.MenuOpenConfig);
         Assert.False(openCfg.IsEnabled);
         Assert.Contains("Locked", openCfg.Text, StringComparison.OrdinalIgnoreCase);
