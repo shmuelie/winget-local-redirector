@@ -17,6 +17,13 @@ WinGet requires HTTPS (`https://`) for REST sources. You can install and trust t
   dotnet dev-certs https --trust
   ```
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/04-https-cert-and-cli.png">
+    <img src="../../store/screenshots/04-https-cert-and-cli.png" alt="Trust a localhost HTTPS certificate from the system tray and inspect source diagnostics with wlr.exe." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Trust a localhost HTTPS certificate from the system tray and inspect source diagnostics with wlr.exe.</figcaption>
+</figure>
+
 ## 2. Install WinGet Local Redirector
 
 Choose one of the following installation methods:
@@ -91,6 +98,13 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or right-click the tr
 
 Configuration changes hot-reload automatically for a running server (only `Port` changes require restarting).
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/06-appsettings-schema-intellisense.png">
+    <img src="../../store/screenshots/06-appsettings-schema-intellisense.png" alt="Author appsettings.json with Draft 2020-12 JSON Schema IntelliSense for pipelines, feeds, and GitHub releases." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Author appsettings.json with Draft 2020-12 JSON Schema IntelliSense for pipelines, feeds, and GitHub releases.</figcaption>
+</figure>
+
 ## 4. Register the Source with WinGet
 
 Use any of three equivalent options:
@@ -101,10 +115,17 @@ Use any of three equivalent options:
   wlr source add --elevate
   wlr source status
   ```
-- **Manual `winget` command** (or **Copy 'winget source add' Command** from the tray menu):
+- **Manual `winget` command** (or **Copy 'winget source add'** from the tray menu):
   ```powershell
   winget source add -n "Local.AdoRedirector" -a "https://localhost:47443" -t "Microsoft.Rest"
   ```
+
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/01-tray-and-source-setup.png">
+    <img src="../../store/screenshots/01-tray-and-source-setup.png" alt="Manage the localhost WinGet REST source and source registration from the Windows system tray or wlr CLI." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Manage the localhost WinGet REST source and source registration from the Windows system tray or wlr CLI.</figcaption>
+</figure>
 
 ## 5. Search & Install
 

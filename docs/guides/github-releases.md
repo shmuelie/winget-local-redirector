@@ -7,6 +7,13 @@ description: Serve installers from public or private GitHub Releases and GitHub 
 
 Serve installers (`.msix`, `.msixbundle`, `.appx`, `.msi`, `.exe`, `.zip`) directly from **public or private GitHub Releases** — including GitHub Enterprise Server instances via `ApiBaseUrl`.
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/03-feeds-and-github-releases.png">
+    <img src="../../store/screenshots/03-feeds-and-github-releases.png" alt="Install Windows tools from Azure Artifacts NuGet, npm, PyPI, and Cargo feeds alongside private GitHub Releases." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Install Windows tools from Azure Artifacts NuGet, npm, PyPI, and Cargo feeds alongside private GitHub Releases.</figcaption>
+</figure>
+
 ## Authentication (No Secrets in Config)
 
 `GitHubTokenProvider` resolves credentials in order without persisting secrets in `appsettings.json`:

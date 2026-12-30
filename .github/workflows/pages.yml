@@ -6,6 +6,7 @@ on:
     paths:
       - 'docs/**'
       - 'assets/**'
+      - 'store/screenshots/**'
       - 'schemas/appsettings.schema.json'
       - 'CHANGELOG.md'
       - 'PRIVACY.md'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'docs/**'
       - 'assets/**'
+      - 'store/screenshots/**'
       - 'schemas/appsettings.schema.json'
       - 'CHANGELOG.md'
       - 'PRIVACY.md'
@@ -70,6 +72,12 @@ jobs:
               'docs/_site/images/favicon.ico',
               'docs/_site/images/apple-touch-icon.png',
               'docs/_site/images/social-preview.png',
+              'docs/_site/images/screenshots/01-tray-and-source-setup.png',
+              'docs/_site/images/screenshots/02-winget-install-pipelines.png',
+              'docs/_site/images/screenshots/03-feeds-and-github-releases.png',
+              'docs/_site/images/screenshots/04-https-cert-and-cli.png',
+              'docs/_site/images/screenshots/05-dsc-v3-configuration.png',
+              'docs/_site/images/screenshots/06-appsettings-schema-intellisense.png',
               'docs/_site/schemas/appsettings.schema.json'
           )) {
               if (-not (Test-Path -LiteralPath $asset)) {
@@ -101,6 +109,7 @@ jobs:
               'images/favicon.ico',
               'images/favicon.svg',
               'images/apple-touch-icon.png',
+              'images/screenshots/',
               'public/share.js'
           )) {
               if (-not $indexHtml.Contains($needle)) {
@@ -151,6 +160,12 @@ jobs:
               'docs/_site/images/favicon.ico',
               'docs/_site/images/apple-touch-icon.png',
               'docs/_site/images/social-preview.png',
+              'docs/_site/images/screenshots/01-tray-and-source-setup.png',
+              'docs/_site/images/screenshots/02-winget-install-pipelines.png',
+              'docs/_site/images/screenshots/03-feeds-and-github-releases.png',
+              'docs/_site/images/screenshots/04-https-cert-and-cli.png',
+              'docs/_site/images/screenshots/05-dsc-v3-configuration.png',
+              'docs/_site/images/screenshots/06-appsettings-schema-intellisense.png',
               'docs/_site/schemas/appsettings.schema.json'
           )) {
               if (-not (Test-Path -LiteralPath $asset)) {
@@ -182,6 +197,7 @@ jobs:
               'images/favicon.ico',
               'images/favicon.svg',
               'images/apple-touch-icon.png',
+              'images/screenshots/',
               'public/share.js'
           )) {
               if (-not $indexHtml.Contains($needle)) {
