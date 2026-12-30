@@ -33,7 +33,7 @@ Choose one of the following installation methods:
 <script type="module" src="https://get.microsoft.com/badge/ms-store-badge.bundled.js"></script>
 <ms-store-badge productid="9PPSMF6G2GCF" window-mode="direct" theme="auto" size="large"></ms-store-badge>
 
-Install [Local Redirector for WinGet](https://apps.microsoft.com/detail/9PPSMF6G2GCF) directly from the Microsoft Store or with WinGet:
+Install [WinGet Local Redirector](https://apps.microsoft.com/detail/9PPSMF6G2GCF) directly from the Microsoft Store or with WinGet:
 
 ```powershell
 winget install --id 9PPSMF6G2GCF --source msstore

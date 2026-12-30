@@ -1,28 +1,28 @@
-# Privacy Policy — Local Redirector for WinGet
+# Privacy Policy — WinGet Local Redirector
 
 **Effective Date:** December 23, 2026  
 **Publisher:** Shmuelie (Shmueli Englard)  
 **Repository:** [https://github.com/shmuelie/winget-local-redirector](https://github.com/shmuelie/winget-local-redirector)
 
-Local Redirector for WinGet (`winget-local-redirector` / `Shmuelie.WinGetLocalRedirector`) is a local, open-source Windows system-tray application and CLI that exposes a loopback-only (`localhost`) WinGet REST Source (`1.28.0`) for your own configured Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases.
+WinGet Local Redirector (`winget-local-redirector` / `Shmuelie.WinGetLocalRedirector`) is a local, open-source Windows system-tray application and CLI that exposes a loopback-only (`localhost`) WinGet REST Source (`1.28.0`) for your own configured Azure Pipelines build artifacts, Azure Artifacts feeds, and GitHub Releases.
 
 ## 1. No Telemetry or Publisher Data Collection
 
-Local Redirector for WinGet does **not** collect telemetry, analytics, crash reports, or usage metrics, and does **not** transmit any personal data, credentials, package lists, or artifact contents to the publisher (`Shmueli Englard`) or any third-party tracking service.
+WinGet Local Redirector does **not** collect telemetry, analytics, crash reports, or usage metrics, and does **not** transmit any personal data, credentials, package lists, or artifact contents to the publisher (`Shmueli Englard`) or any third-party tracking service.
 
 All processing runs locally on your machine under your Windows user account.
 
 ## 2. Credentials & Authentication
 
-Local Redirector for WinGet uses your existing local credentials solely to authenticate requests to the package sources you configure:
+WinGet Local Redirector uses your existing local credentials solely to authenticate requests to the package sources you configure:
 
-- **Azure DevOps (Pipelines & Artifacts Feeds):** Acquires short-lived Microsoft Entra ID access tokens using the Microsoft Authentication Library (MSAL) Windows Account Manager (WAM) broker (`Microsoft.Identity.Client.Broker`). Tokens are managed by Windows WAM and held in process memory; Local Redirector for WinGet never writes Entra ID tokens or refresh tokens to `appsettings.json`, the metadata cache, or log files.
+- **Azure DevOps (Pipelines & Artifacts Feeds):** Acquires short-lived Microsoft Entra ID access tokens using the Microsoft Authentication Library (MSAL) Windows Account Manager (WAM) broker (`Microsoft.Identity.Client.Broker`). Tokens are managed by Windows WAM and held in process memory; WinGet Local Redirector never writes Entra ID tokens or refresh tokens to `appsettings.json`, the metadata cache, or log files.
 - **GitHub Releases:** Resolves tokens from a user-configured environment variable (`TokenEnvironmentVariable`), `GITHUB_TOKEN`/`GH_TOKEN`, or the locally authenticated GitHub CLI (`gh auth token --hostname <host>`). CLI tokens are cached in memory for up to 5 minutes and are never written to disk. Public repositories are accessed anonymously when no token is present.
 - **Cross-host token isolation:** `Authorization` headers are stripped automatically before following HTTP redirects to external storage hosts (such as Azure Storage SAS blob URLs or `objects.githubusercontent.com`).
 
 ## 3. Data Stored Locally on Your Device
 
-Local Redirector for WinGet writes only the following files under your Windows user profile:
+WinGet Local Redirector writes only the following files under your Windows user profile:
 
 | File / Location | What Is Stored | Retention & Size Limits |
 |---|---|---|
@@ -45,7 +45,7 @@ You remain in full control of all locally stored data and can remove it at any t
 
 ## 5. Network Disclosures
 
-Local Redirector for WinGet makes network connections **only** to:
+WinGet Local Redirector makes network connections **only** to:
 
 1. **Loopback (`localhost`):** Listens exclusively on `https://localhost:<port>` (`127.0.0.1` and `[::1]`) to serve local WinGet REST Source requests. Non-loopback bindings and plain HTTP listeners are rejected at startup.
 2. **User-configured upstream services:**

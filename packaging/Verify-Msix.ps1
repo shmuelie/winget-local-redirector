@@ -10,7 +10,7 @@ param(
     [string]$MsixUploadPath,
     [string]$ExpectedName = '56889Shmuelie.LocalRedirectorforWinGet',
     [string]$ExpectedPublisher = 'CN=B6D01DFD-4799-4299-9BB8-DC2EB384E18C',
-    [string]$ExpectedDisplayName = 'Local Redirector for WinGet',
+    [string]$ExpectedDisplayName = 'WinGet Local Redirector',
     [string]$ExpectedPublisherDisplayName = 'Shmuelie',
     [string]$ExpectedVersion,
     [switch]$RequireStoreVersion

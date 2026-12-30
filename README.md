@@ -1,10 +1,10 @@
 # winget-local-redirector
 
-[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Local%20Redirector%20for%20WinGet-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9PPSMF6G2GCF)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-WinGet%20Local%20Redirector-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9PPSMF6G2GCF)
 
 A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a Windows system-tray application that serves **Azure Pipelines build artifacts**, **Azure Artifacts feeds**, and **GitHub Releases** using your local Windows credentials.
 
-**Microsoft Store:** [Local Redirector for WinGet (`9PPSMF6G2GCF`)](https://apps.microsoft.com/detail/9PPSMF6G2GCF) · **Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/) · **Privacy Policy:** [PRIVACY.md](PRIVACY.md) ([Web](https://shmuelie.github.io/winget-local-redirector/PRIVACY.html)) · **Security:** [SECURITY.md](SECURITY.md)
+**Microsoft Store:** [WinGet Local Redirector (`9PPSMF6G2GCF`)](https://apps.microsoft.com/detail/9PPSMF6G2GCF) · **Documentation:** [https://shmuelie.github.io/winget-local-redirector/](https://shmuelie.github.io/winget-local-redirector/) · **Privacy Policy:** [PRIVACY.md](PRIVACY.md) ([Web](https://shmuelie.github.io/winget-local-redirector/PRIVACY.html)) · **Security:** [SECURITY.md](SECURITY.md)
 
 ## Features
 - **Any WinGet-installable artifact**: Supports `msix`, `appx`, `msixbundle`, `msi`, `wix`, `burn`, `exe`, `inno`, `nullsoft`, `portable`, and `zip` (including synthesizing deterministic `.zip` archives on-the-fly from loose ADO artifact folders).
@@ -22,7 +22,7 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
    dotnet dev-certs https --trust
    ```
 2. Install from the **Microsoft Store**, via WinGet, from [GitHub Releases](https://github.com/shmuelie/winget-local-redirector/releases), or from source:
-   - **Microsoft Store (recommended MSIX)**: Install [Local Redirector for WinGet](https://apps.microsoft.com/detail/9PPSMF6G2GCF) from the Microsoft Store or via WinGet:
+   - **Microsoft Store (recommended MSIX)**: Install [WinGet Local Redirector](https://apps.microsoft.com/detail/9PPSMF6G2GCF) from the Microsoft Store or via WinGet:
      ```powershell
      winget install --id 9PPSMF6G2GCF --source msstore
      ```

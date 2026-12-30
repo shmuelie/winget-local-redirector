@@ -11,7 +11,7 @@ Security fixes are provided for the latest released version on the `main` branch
 
 ## Security Architecture & Threat Boundaries
 
-`winget-local-redirector` (**Local Redirector for WinGet**) is designed as a single-user, loopback-only local proxy:
+`winget-local-redirector` (**WinGet Local Redirector**) is designed as a single-user, loopback-only local proxy:
 
 - **Loopback-only HTTPS listener**: Kestrel binds exclusively to `127.0.0.1` and `[::1]` over HTTPS (`https://localhost:<port>`). Non-loopback bindings and plain HTTP listeners are rejected at startup.
 - **Optional caller authentication**: `Redirector:CallerHeaderSecret` enables a shared-secret header (`X-WinGet-Local-Redirector`) check so only callers configured with the secret (such as WinGet via custom headers) can query the local REST source.

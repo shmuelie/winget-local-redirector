@@ -1,6 +1,6 @@
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 
-Local Redirector for WinGet (winget-local-redirector) incorporates components
+WinGet Local Redirector (winget-local-redirector) incorporates components
 from the open-source projects listed below. The original copyright notices and
 the licenses under which these components are provided are included below.
 
