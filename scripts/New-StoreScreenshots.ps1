@@ -453,7 +453,7 @@ $s4 = @"
   </div>
   <div class="wt-body">
     <div class="wt-pane"><span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr --help</span>
-<span class="c-white">Local Redirector for WinGet (0.7.1)</span>
+<span class="c-white">WinGet Local Redirector (0.7.1)</span>
 Loopback HTTPS WinGet REST Source (1.28.0) for Azure Pipelines,
 Azure Artifacts feeds, and GitHub Releases.
 
@@ -480,7 +480,7 @@ Azure Artifacts feeds, and GitHub Releases.
 }</div>
 
     <div class="win11-toast">
-      <div class="toast-app">$svgMarkup<span>Local Redirector for WinGet</span></div>
+      <div class="toast-app">$svgMarkup<span>WinGet Local Redirector</span></div>
       <div class="toast-title">HTTPS certificate installed and trusted</div>
       <div class="toast-body">Localhost TLS certificate added to CurrentUser\Root. Server is now listening on https://localhost:47443 (WinGet REST Source 1.28.0).</div>
     </div>

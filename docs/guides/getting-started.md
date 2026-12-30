@@ -30,7 +30,7 @@ Choose one of the following installation methods:
 
 ### Microsoft Store (Recommended)
 
-Install [Local Redirector for WinGet](https://apps.microsoft.com/detail/9PPSMF6G2GCF) directly from the Microsoft Store or with WinGet:
+Install [WinGet Local Redirector](https://apps.microsoft.com/detail/9PPSMF6G2GCF) directly from the Microsoft Store or with WinGet:
 
 ```powershell
 winget install --id 9PPSMF6G2GCF --source msstore

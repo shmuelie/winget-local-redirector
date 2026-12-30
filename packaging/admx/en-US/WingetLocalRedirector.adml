@@ -5,7 +5,7 @@
                            schemaVersion="1.0"
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>WinGet Local Redirector Administrative Templates</displayName>
-  <description>Group Policy and Intune MDM policy settings for Local Redirector for WinGet (WinGet Local Redirector).</description>
+  <description>Group Policy and Intune MDM policy settings for WinGet Local Redirector.</description>
   <resources>
     <stringTable>
       <string id="Cat_WingetLocalRedirector">WinGet Local Redirector</string>
