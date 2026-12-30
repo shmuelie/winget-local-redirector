@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup Condition="('$(Configuration)' == 'Release' or '$(ContinuousIntegrationBuild)' == 'true') and '$(NuGetPackageRoot)' != ''">
+    <PathMap Condition="'$(PathMap)' != ''">$(PathMap),$(NuGetPackageRoot)=/_/nuget/</PathMap>
+    <PathMap Condition="'$(PathMap)' == ''">$(NuGetPackageRoot)=/_/nuget/</PathMap>
+  </PropertyGroup>
+</Project>

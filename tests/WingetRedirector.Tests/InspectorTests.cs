@@ -86,7 +86,7 @@ public sealed class InspectorTests
     [Fact]
     public async Task DeterministicZipAndZipInspector_ProducesIdenticalHashesAndNestedMetadata()
     {
-        byte[] nestedExe = File.ReadAllBytes(typeof(InspectorTests).Assembly.Location);
+        byte[] nestedExe = File.ReadAllBytes(typeof(CompositeInstallerInspector).Assembly.Location);
 
         List<DeterministicZipInput> inputsA =
         [

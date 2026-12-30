@@ -142,8 +142,19 @@ foreach ($arch in $archs) {
     }
     Copy-Item -LiteralPath $noticesPath -Destination (Join-Path $layoutDir 'THIRD-PARTY-NOTICES.txt') -Force
 
-    foreach ($dll in (Get-ChildItem -Path $publishDir -Filter '*.dll' -File)) {
-        Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $layoutDir $dll.Name) -Force
+    # Copy self-contained native DLLs, WinUI PRI/XBF payloads, and runtime subdirectories (excluding PDBs/manifests staged separately).
+    $resolvedPublishDir = (Resolve-Path -LiteralPath $publishDir).Path.TrimEnd('\', '/')
+    foreach ($file in (Get-ChildItem -Path $resolvedPublishDir -Recurse -File)) {
+        if ($file.Extension -eq '.pdb' -or $file.Name -like '*.dsc.resource.json' -or $file.Name -in @('resources.pri', 'AppxManifest.xml', 'THIRD-PARTY-NOTICES.txt', 'WingetRedirector.Server.exe', 'WingetRedirector.Tray.exe', 'appsettings.json')) {
+            continue
+        }
+        $relativePath = $file.FullName.Substring($resolvedPublishDir.Length + 1)
+        $destPath = Join-Path $layoutDir $relativePath
+        $destParent = Split-Path -Parent $destPath
+        if (-not (Test-Path -LiteralPath $destParent)) {
+            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $file.FullName -Destination $destPath -Force
     }
 
     $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
@@ -167,8 +178,51 @@ foreach ($arch in $archs) {
 
     $priConfig = Join-Path $resolvedOutput "priconfig-$arch.xml"
     $priOut = Join-Path $layoutDir 'resources.pri'
-    & $makepri createconfig /cf $priConfig /dq en-US /o | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed for $arch" }
+    $priConfigXml = @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<resources targetOsVersion="10.0.0" majorVersion="1">
+  <packaging>
+    <autoResourcePackage qualifier="Language"/>
+    <autoResourcePackage qualifier="Scale"/>
+    <autoResourcePackage qualifier="DXFeatureLevel"/>
+  </packaging>
+  <index root="\" startIndexAt="Assets">
+    <default>
+      <qualifier name="Language" value="en-US"/>
+      <qualifier name="Contrast" value="standard"/>
+      <qualifier name="Scale" value="100"/>
+      <qualifier name="HomeRegion" value="001"/>
+      <qualifier name="TargetSize" value="256"/>
+      <qualifier name="LayoutDirection" value="LTR"/>
+      <qualifier name="Theme" value="dark"/>
+      <qualifier name="AlternateForm" value=""/>
+      <qualifier name="DXFeatureLevel" value="DX9"/>
+      <qualifier name="Configuration" value=""/>
+      <qualifier name="DeviceFamily" value="Universal"/>
+      <qualifier name="Custom" value=""/>
+    </default>
+    <indexer-config type="folder" foldernameAsQualifier="true" filenameAsQualifier="true" qualifierDelimiter="."/>
+  </index>
+  <index root="\" startIndexAt="\">
+    <default>
+      <qualifier name="Language" value="en-US"/>
+      <qualifier name="Contrast" value="standard"/>
+      <qualifier name="Scale" value="100"/>
+      <qualifier name="HomeRegion" value="001"/>
+      <qualifier name="TargetSize" value="256"/>
+      <qualifier name="LayoutDirection" value="LTR"/>
+      <qualifier name="Theme" value="dark"/>
+      <qualifier name="AlternateForm" value=""/>
+      <qualifier name="DXFeatureLevel" value="DX9"/>
+      <qualifier name="Configuration" value=""/>
+      <qualifier name="DeviceFamily" value="Universal"/>
+      <qualifier name="Custom" value=""/>
+    </default>
+    <indexer-config type="PRI"/>
+  </index>
+</resources>
+'@
+    Set-Content -Path $priConfig -Value $priConfigXml -Encoding UTF8
     & $makepri new /pr $layoutDir /cf $priConfig /mn (Join-Path $layoutDir 'AppxManifest.xml') /of $priOut /o | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makepri new failed for $arch" }
     Remove-Item $priConfig -Force -ErrorAction SilentlyContinue

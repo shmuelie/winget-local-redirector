@@ -119,7 +119,8 @@ internal sealed class TrayApplicationContext : IDisposable
         _ = TryLoadAppIconHandle(out _ownedIconHandle, out _, out _);
 
         string trayTitle = FormatTrayTooltip(_serverRunning, ResolveDisplayServerUrl(), _certificateStatus, _lastStartupError);
-        _trayHost = new Win32TrayHost(trayTitle, _ownedIconHandle, BuildMenuItems, HandleMenuCommand);
+        var contextMenuHost = new WinUiTrayContextMenuHost(_logger);
+        _trayHost = new Win32TrayHost(trayTitle, _ownedIconHandle, BuildMenuItems, HandleMenuCommand, contextMenuHost);
         windowProvider.SetWindowHandle(_trayHost.WindowHandle);
 
         if (!_serverRunning)
@@ -228,8 +229,13 @@ internal sealed class TrayApplicationContext : IDisposable
 
         List<TrayMenuItem> items =
         [
-            new TrayMenuItem(MenuStatus, statusHeader, IsEnabled: false),
-            new TrayMenuItem(MenuStatusDetail, statusDetail, IsEnabled: false),
+            new TrayMenuItem(
+                MenuStatus,
+                statusHeader,
+                IsEnabled: false,
+                Kind: TrayMenuItemKind.Header,
+                Glyph: state.ServerRunning ? "\uE73E" : "\uE783"),
+            new TrayMenuItem(MenuStatusDetail, statusDetail, IsEnabled: false, Kind: TrayMenuItemKind.Header),
         ];
 
         if (state.ServerRunning)
@@ -239,7 +245,8 @@ internal sealed class TrayApplicationContext : IDisposable
             items.Add(new TrayMenuItem(
                 MenuStatusStats,
                 $"{state.PackageCount} {pkgLabel}, {state.SourceCount} {sourceLabel} · {state.InspectedEntryCount} cached",
-                IsEnabled: false));
+                IsEnabled: false,
+                Kind: TrayMenuItemKind.Header));
         }
 
         if (state.IsPolicyActive)
@@ -247,10 +254,15 @@ internal sealed class TrayApplicationContext : IDisposable
             string policyText = !state.AllowUserConfig || !state.AllowUserSources
                 ? "MDM Policy (Locked)"
                 : "MDM Policy";
-            items.Add(new TrayMenuItem(MenuStatusPolicy, policyText, IsEnabled: false));
+            items.Add(new TrayMenuItem(
+                MenuStatusPolicy,
+                policyText,
+                IsEnabled: false,
+                Kind: TrayMenuItemKind.Header,
+                Glyph: "\uE72E"));
         }
 
-        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true, Kind: TrayMenuItemKind.Separator));
 
         if (!state.ServerRunning)
         {
@@ -261,7 +273,9 @@ internal sealed class TrayApplicationContext : IDisposable
                     state.ServerOperationInProgress
                         ? "Starting Server..."
                         : "Retry Start Server",
-                    IsEnabled: !state.ServerOperationInProgress));
+                    IsEnabled: !state.ServerOperationInProgress,
+                    Kind: TrayMenuItemKind.Action,
+                    Glyph: "\uE768"));
             }
             else
             {
@@ -270,15 +284,17 @@ internal sealed class TrayApplicationContext : IDisposable
                     state.CertificateOperationInProgress
                         ? "Installing Certificate..."
                         : "Install & Trust Certificate",
-                    IsEnabled: !state.CertificateOperationInProgress));
+                    IsEnabled: !state.CertificateOperationInProgress,
+                    Kind: TrayMenuItemKind.Action,
+                    Glyph: "\uEB95"));
             }
-            items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+            items.Add(new TrayMenuItem(0, null, IsSeparator: true, Kind: TrayMenuItemKind.Separator));
         }
 
-        items.Add(new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: state.ServerRunning && !state.SourceOperationInProgress));
-        items.Add(new TrayMenuItem(MenuRemoveWinGetSource, "Remove WinGet Source", IsEnabled: !state.SourceOperationInProgress));
-        items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add'"));
-        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
+        items.Add(new TrayMenuItem(MenuAddWinGetSource, "Add to WinGet Sources", IsEnabled: state.ServerRunning && !state.SourceOperationInProgress, Kind: TrayMenuItemKind.Action, Glyph: "\uE710"));
+        items.Add(new TrayMenuItem(MenuRemoveWinGetSource, "Remove WinGet Source", IsEnabled: !state.SourceOperationInProgress, Kind: TrayMenuItemKind.Action, Glyph: "\uE74D"));
+        items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add'", Kind: TrayMenuItemKind.Action, Glyph: "\uE8C8"));
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true, Kind: TrayMenuItemKind.Separator));
 
         if (state.ServerRunning && state.CertificateStatus != HttpsCertificateStatus.CustomConfigured)
         {
@@ -287,10 +303,12 @@ internal sealed class TrayApplicationContext : IDisposable
                 state.CertificateOperationInProgress
                     ? "Installing Certificate..."
                     : "Install & Trust Certificate",
-                IsEnabled: !state.CertificateOperationInProgress));
+                IsEnabled: !state.CertificateOperationInProgress,
+                Kind: TrayMenuItemKind.Action,
+                Glyph: "\uEB95"));
         }
 
-        items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO"));
+        items.Add(new TrayMenuItem(MenuSignIn, "Sign In / Refresh ADO", Kind: TrayMenuItemKind.Action, Glyph: "\uE77B"));
         if (state.StartupState != AppStartupState.Unpackaged)
         {
             string startupText = state.StartupOperationInProgress
@@ -302,19 +320,22 @@ internal sealed class TrayApplicationContext : IDisposable
                 MenuStartWithWindows,
                 startupText,
                 IsEnabled: !state.StartupOperationInProgress && !state.StartupState.IsPolicyControlled(),
-                IsChecked: state.StartupState.IsEnabled()));
+                IsChecked: state.StartupState.IsEnabled(),
+                Kind: TrayMenuItemKind.Toggle));
         }
 
         bool userConfigFullyLocked = !state.AllowUserConfig && !state.AllowUserSources;
         items.Add(new TrayMenuItem(
             MenuOpenConfig,
             userConfigFullyLocked ? "Open User Config (Locked)" : "Open User Config",
-            IsEnabled: !userConfigFullyLocked));
-        items.Add(new TrayMenuItem(MenuOpenLogs, "Open Logs"));
-        items.Add(new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List"));
-        items.Add(new TrayMenuItem(MenuClearCache, "Clear Metadata Cache"));
-        items.Add(new TrayMenuItem(0, null, IsSeparator: true));
-        items.Add(new TrayMenuItem(MenuExit, "Exit"));
+            IsEnabled: !userConfigFullyLocked,
+            Kind: TrayMenuItemKind.Action,
+            Glyph: "\uE713"));
+        items.Add(new TrayMenuItem(MenuOpenLogs, "Open Logs", Kind: TrayMenuItemKind.Action, Glyph: "\uE9F5"));
+        items.Add(new TrayMenuItem(MenuRefreshBuilds, "Refresh Build List", Kind: TrayMenuItemKind.Action, Glyph: "\uE72C"));
+        items.Add(new TrayMenuItem(MenuClearCache, "Clear Metadata Cache", Kind: TrayMenuItemKind.Action, Glyph: "\uEA99"));
+        items.Add(new TrayMenuItem(0, null, IsSeparator: true, Kind: TrayMenuItemKind.Separator));
+        items.Add(new TrayMenuItem(MenuExit, "Exit", Kind: TrayMenuItemKind.Action, Glyph: "\uE7E8"));
 
         return items;
     }
