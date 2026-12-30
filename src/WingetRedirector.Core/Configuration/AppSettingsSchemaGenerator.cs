@@ -22,6 +22,15 @@ public static class AppSettingsSchemaGenerator
         ["CallerHeaderSecret"] = "Optional shared secret expected in the Windows-Package-Manager header and used to sign download URLs.",
         ["RequireBranchFilter"] = "When true, every Packages and PipelineSources entry must specify a Branch filter.",
         ["MetadataCachePath"] = "Path to the local JSON metadata/hash cache file.",
+        ["HttpsCertificate"] = "Optional custom localhost HTTPS certificate configuration (Windows certificate store thumbprint/subject, PFX file, or PEM certificate + key pair). Overrides Kestrel:Certificates:Default and the ASP.NET Core dev certificate.",
+        ["Thumbprint"] = "SHA-1 (40 hex chars) or SHA-256 (64 hex chars) certificate thumbprint to locate in the Windows certificate store.",
+        ["Subject"] = "Certificate subject CN or DNS SAN (for example 'localhost') to locate in the Windows certificate store.",
+        ["Store"] = "Windows certificate store name (default 'My').",
+        ["Location"] = "Windows certificate store location ('CurrentUser' or 'LocalMachine'; default 'CurrentUser').",
+        ["Path"] = "Path to a PFX/PKCS#12 (.pfx/.p12) or PEM (.pem/.crt) certificate file (environment variables are expanded).",
+        ["KeyPath"] = "Path to the PEM private key file (.key/.pem) when Path points to a PEM certificate.",
+        ["PasswordEnvironmentVariable"] = "Optional environment variable name containing the password for an encrypted PFX or PEM private key (no plaintext passwords in config).",
+        ["AllowInvalid"] = "When true, allows a custom certificate whose chain is not trusted by Windows Root (expired certificates or missing private keys are still rejected).",
         ["Packages"] = "Explicit Azure Pipelines build artifact package mappings.",
         ["PipelineSources"] = "Auto-discovered multi-package Azure Pipelines manifest sources.",
         ["FeedPackages"] = "Explicit Azure Artifacts feed package mappings.",
@@ -165,7 +174,38 @@ public static class AppSettingsSchemaGenerator
                 ["Kestrel"] = new JsonObject
                 {
                     ["type"] = "object",
-                    ["description"] = "Optional ASP.NET Core Kestrel server configuration (loopback HTTPS endpoints only).",
+                    ["description"] = "Optional ASP.NET Core Kestrel server configuration (loopback HTTPS endpoints and optional Certificates:Default).",
+                    ["properties"] = new JsonObject
+                    {
+                        ["Certificates"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["properties"] = new JsonObject
+                            {
+                                ["Default"] = new JsonObject
+                                {
+                                    ["type"] = "object",
+                                    ["description"] = "Default HTTPS certificate for Kestrel loopback listeners (PFX, PEM Path+KeyPath, or Windows Store Subject/Thumbprint).",
+                                    ["properties"] = new JsonObject
+                                    {
+                                        ["Path"] = new JsonObject { ["type"] = "string" },
+                                        ["KeyPath"] = new JsonObject { ["type"] = "string" },
+                                        ["Password"] = new JsonObject { ["type"] = "string" },
+                                        ["Subject"] = new JsonObject { ["type"] = "string" },
+                                        ["Thumbprint"] = new JsonObject { ["type"] = "string" },
+                                        ["Store"] = new JsonObject { ["type"] = "string" },
+                                        ["Location"] = new JsonObject { ["type"] = "string", ["enum"] = CreateStringArray("CurrentUser", "LocalMachine") },
+                                        ["AllowInvalid"] = new JsonObject { ["type"] = "boolean" },
+                                    },
+                                },
+                            },
+                        },
+                        ["Endpoints"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["description"] = "Optional Kestrel endpoints (loopback HTTPS URLs only).",
+                        },
+                    },
                 },
                 [RedirectorOptions.SectionName] = redirectorSchema,
             },
@@ -245,6 +285,9 @@ public static class AppSettingsSchemaGenerator
             case "ReleasesCount":
             case "MaxPackages":
                 obj["minimum"] = 1;
+                break;
+            case "Location":
+                obj["enum"] = CreateStringArray("CurrentUser", "LocalMachine", null);
                 break;
             case "BuildTags":
             case "RequiredStages":
@@ -366,6 +409,12 @@ public static class AppSettingsSchemaGenerator
         else if (type == typeof(InstallerMappingConfig))
         {
             SetDefault(props, "FolderFilePattern", "*");
+        }
+        else if (type == typeof(HttpsCertificateConfig))
+        {
+            SetDefault(props, "Store", "My");
+            SetDefault(props, "Location", "CurrentUser");
+            SetDefault(props, "AllowInvalid", false);
         }
         else if (type == typeof(FeedInstallerMappingConfig))
         {

@@ -323,6 +323,57 @@ public sealed class PolicyConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void PolicyResolver_EnforcesHttpsCertificateJsonAndBlocksUserCertWhenLocked()
+    {
+        var userOptions = new RedirectorOptions
+        {
+            Port = 51443,
+            HttpsCertificate = new HttpsCertificateConfig
+            {
+                Subject = "user-localhost",
+                Location = "CurrentUser",
+            },
+        };
+
+        string policyThumb = new('A', 40);
+        var reg = new FakePolicyRegistryReader();
+        reg.Set(PolicyHive.LocalMachine, new Dictionary<string, object>
+        {
+            ["AllowUserConfig"] = 0,
+            ["Port"] = 48443,
+            ["HttpsCertificateJson"] = $$"""{"Thumbprint":"{{policyThumb}}","Store":"My","Location":"LocalMachine"}""",
+        });
+
+        EffectiveConfigurationResult resolved = PolicyConfigurationResolver.ResolveEffectiveOptions(
+            bundledDefaults: null,
+            userFileOptions: userOptions,
+            cliAndEnvOptions: null,
+            machineConfigPath: Path.Combine(_tempDir, "missing.json"),
+            registryReader: reg);
+
+        Assert.Equal(48443, resolved.Options.Port);
+        Assert.NotNull(resolved.Options.HttpsCertificate);
+        Assert.Equal(policyThumb, resolved.Options.HttpsCertificate!.Thumbprint);
+        Assert.Equal("LocalMachine", resolved.Options.HttpsCertificate.Location);
+        Assert.Null(resolved.Options.HttpsCertificate.Subject);
+
+        // When AllowUserConfig=0 and no policy HttpsCertificate is set, user HttpsCertificate is dropped.
+        var lockedNoCertReg = new FakePolicyRegistryReader();
+        lockedNoCertReg.Set(PolicyHive.LocalMachine, new Dictionary<string, object>
+        {
+            ["AllowUserConfig"] = 0,
+            ["Port"] = 48443,
+        });
+        EffectiveConfigurationResult lockedNoCert = PolicyConfigurationResolver.ResolveEffectiveOptions(
+            bundledDefaults: null,
+            userFileOptions: userOptions,
+            cliAndEnvOptions: null,
+            machineConfigPath: Path.Combine(_tempDir, "missing.json"),
+            registryReader: lockedNoCertReg);
+        Assert.Null(lockedNoCert.Options.HttpsCertificate);
+    }
+
+    [Fact]
     public void AdmxAndAdmlTemplates_ValidateStructureAndCrossReferences()
     {
         string repoRoot = FindRepoRoot();

@@ -38,6 +38,48 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 | `CallerHeaderSecret` | `string?` | `null` | Optional secret required in `Windows-Package-Manager` header and used to HMAC-sign download URLs. |
 | `RequireBranchFilter` | `boolean` | `false` | When `true`, requires every `Packages` and `PipelineSources` entry to specify `Branch` (exact refs and wildcard patterns are both accepted). |
 | `MetadataCachePath` | `string` | `%LOCALAPPDATA%\winget-local-redirector\metadata-cache.json` | Path to the persisted metadata cache file. |
+| `HttpsCertificate` | `object?` | `null` | Optional custom localhost HTTPS certificate configuration (Windows certificate store `Thumbprint` or `Subject` with `Store`/`Location`, PFX `Path` + `PasswordEnvironmentVariable`, or PEM `Path` + `KeyPath`). Overrides `Kestrel:Certificates:Default` and the ASP.NET Core dev certificate. |
+
+### Custom HTTPS Certificates (`Redirector:HttpsCertificate` or `Kestrel:Certificates:Default`)
+
+By default, WinGet Local Redirector uses the ASP.NET Core localhost development certificate in `CurrentUser\My`. To use an enterprise PKI, ADCS, `mkcert`, or file-based certificate instead, configure `Redirector:HttpsCertificate` (or standard `Kestrel:Certificates:Default`):
+
+```json
+{
+  "Redirector": {
+    "HttpsCertificate": {
+      "Thumbprint": "0123456789ABCDEF0123456789ABCDEF01234567",
+      "Store": "My",
+      "Location": "LocalMachine"
+    }
+  }
+}
+```
+
+Or load a PFX / PEM certificate from disk (environment variables are expanded; passwords are read from `PasswordEnvironmentVariable` rather than stored in `appsettings.json`):
+
+```json
+{
+  "Redirector": {
+    "HttpsCertificate": {
+      "Path": "%ProgramData%\\contoso\\certs\\localhost.pem",
+      "KeyPath": "%ProgramData%\\contoso\\certs\\localhost.key",
+      "PasswordEnvironmentVariable": "WLR_CERT_PASSWORD"
+    }
+  }
+}
+```
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `Thumbprint` | `string?` | `null` | 40-character SHA-1 or 64-character SHA-256 hex thumbprint in the Windows certificate store. |
+| `Subject` | `string?` | `null` | Subject CN or DNS SAN (for example `"localhost"`) in the Windows certificate store. |
+| `Store` | `string?` | `"My"` | Windows certificate store name. |
+| `Location` | `"CurrentUser" \| "LocalMachine"` | `"CurrentUser"` | Windows certificate store location. |
+| `Path` | `string?` | `null` | Path to a PFX/PKCS#12 (`.pfx`/`.p12`) or PEM (`.pem`/`.crt`) certificate file. |
+| `KeyPath` | `string?` | `null` | Path to the PEM private key file (`.key`/`.pem`) when `Path` is a PEM certificate. |
+| `PasswordEnvironmentVariable` | `string?` | `null` | Environment variable name holding the password for an encrypted PFX or PEM private key. |
+| `AllowInvalid` | `boolean` | `false` | When `true`, allows an untrusted certificate chain (expired certificates, missing private keys, and non-loopback certificates are still rejected). |
 
 ## Package & Source Collections
 

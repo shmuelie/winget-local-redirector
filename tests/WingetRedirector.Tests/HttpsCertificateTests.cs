@@ -1,9 +1,11 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.Configuration;
 using WingetRedirector.Core;
+using WingetRedirector.Core.Configuration;
 using WingetRedirector.Server;
 using Xunit;
 
@@ -45,17 +47,24 @@ public sealed class HttpsCertificateTests
         Assert.Equal(HttpsCertificateStatus.Trusted, trustedResult.Status);
         Assert.Equal(trustedDevCert.Thumbprint, trustedResult.Thumbprint);
 
-        // 5. Custom Kestrel certificate configuration takes precedence even when store is empty
+        // 5. Custom Kestrel certificate configuration is validated rather than blindly accepted
         var emptyStore = new FakeCertificateStore();
         var emptyManager = new HttpsCertificateManager(emptyStore, new FakeProcessRunner(), () => now);
-        IConfiguration customConfig = new ConfigurationBuilder()
+        IConfiguration missingCustomConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Kestrel:Endpoints:Https:Url"] = "https://localhost:47443",
-                ["Kestrel:Endpoints:Https:Certificate:Path"] = "C:\\certs\\custom.pfx",
+                ["Kestrel:Endpoints:Https:Certificate:Path"] = "C:\\nonexistent-certs\\custom.pfx",
             })
             .Build();
-        Assert.Equal(HttpsCertificateStatus.CustomConfigured, emptyManager.Inspect(customConfig).Status);
+        HttpsCertificateCheckResult missingCustomResult = emptyManager.Inspect(missingCustomConfig);
+        Assert.Equal(HttpsCertificateStatus.CustomInvalid, missingCustomResult.Status);
+        Assert.Contains("was not found", missingCustomResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        // When a valid trusted non-dev localhost certificate exists in the store, Subject selection resolves as CustomConfigured.
+        using X509Certificate2 customLocalhostCert = CreateCustomLocalhostCert(now);
+        emptyStore.AddStoreCertificate("My", StoreLocation.CurrentUser, CloneWithPrivateKey(customLocalhostCert));
+        emptyStore.AddTrustedRootCertificate(X509CertificateLoader.LoadCertificate(customLocalhostCert.Export(X509ContentType.Cert)));
 
         IConfiguration defaultCertConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -63,7 +72,9 @@ public sealed class HttpsCertificateTests
                 ["Kestrel:Certificates:Default:Subject"] = "localhost",
             })
             .Build();
-        Assert.Equal(HttpsCertificateStatus.CustomConfigured, emptyManager.Inspect(defaultCertConfig).Status);
+        HttpsCertificateCheckResult defaultCertResult = emptyManager.Inspect(defaultCertConfig);
+        Assert.Equal(HttpsCertificateStatus.CustomConfigured, defaultCertResult.Status);
+        Assert.Equal(customLocalhostCert.Thumbprint, defaultCertResult.Thumbprint);
     }
 
     [Fact]
@@ -371,6 +382,280 @@ public sealed class HttpsCertificateTests
         Assert.Contains("https://localhost:47443", retrySucceeded.BalloonMessage);
     }
 
+    [Fact]
+    public void CustomCertificate_StoreLookup_SupportsThumbprintSubjectLocationsValidationAndPrecedence()
+    {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new FakeCertificateStore();
+
+        // Install a trusted ASP.NET dev cert in CurrentUser\My AND a custom non-dev localhost cert in LocalMachine\My.
+        using X509Certificate2 devCert = HttpsCertificateManager.CreateSelfSignedLocalhostDevCertificate(now);
+        store.AddPersonalCertificate(CloneWithPrivateKey(devCert));
+        store.AddTrustedRootCertificate(X509CertificateLoader.LoadCertificate(devCert.Export(X509ContentType.Cert)));
+
+        using X509Certificate2 machineCert = CreateCustomLocalhostCert(now);
+        store.AddStoreCertificate("My", StoreLocation.LocalMachine, CloneWithPrivateKey(machineCert));
+        store.AddTrustedRootCertificate(X509CertificateLoader.LoadCertificate(machineCert.Export(X509ContentType.Cert)));
+
+        var manager = new HttpsCertificateManager(store, new FakeProcessRunner(), () => now);
+
+        // 1. Kestrel:Certificates:Default overrides installed dev cert even without Kestrel:Endpoints.
+        IConfiguration kestrelDefault = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kestrel:Certificates:Default:Thumbprint"] = machineCert.Thumbprint,
+                ["Kestrel:Certificates:Default:Location"] = "LocalMachine",
+            })
+            .Build();
+        using X509Certificate2? resolvedKestrel = manager.ResolveServerCertificate(
+            kestrelDefault, optionsCertificate: null, allowKestrelConfig: true, out HttpsCertificateCheckResult kestrelResult);
+        Assert.NotNull(resolvedKestrel);
+        Assert.Equal(HttpsCertificateStatus.CustomConfigured, kestrelResult.Status);
+        Assert.Equal(machineCert.Thumbprint, resolvedKestrel.Thumbprint);
+
+        // 2. Redirector:HttpsCertificate supports SHA-256 thumbprints with colons/spaces and overrides Kestrel:Certificates:Default.
+        string sha256Formatted = string.Join(':', Enumerable.Range(0, 32)
+            .Select(i => machineCert.GetCertHashString(HashAlgorithmName.SHA256).Substring(i * 2, 2)));
+        var optsCert = new HttpsCertificateConfig
+        {
+            Thumbprint = sha256Formatted,
+            Store = "My",
+            Location = "LocalMachine",
+        };
+        using X509Certificate2? resolvedOpts = manager.ResolveServerCertificate(
+            kestrelDefault, optionsCertificate: optsCert, allowKestrelConfig: true, out HttpsCertificateCheckResult optsResult);
+        Assert.NotNull(resolvedOpts);
+        Assert.Equal(HttpsCertificateStatus.CustomConfigured, optsResult.Status);
+        Assert.Equal(machineCert.Thumbprint, resolvedOpts.Thumbprint);
+        Assert.Equal("Redirector:HttpsCertificate", optsResult.SourceDescription);
+
+        // 3. Untrusted custom cert returns CustomUntrusted unless AllowInvalid=true.
+        using X509Certificate2 untrustedLocalhost = CreateCustomLocalhostCert(now);
+        store.AddStoreCertificate("My", StoreLocation.CurrentUser, CloneWithPrivateKey(untrustedLocalhost));
+        var untrustedSpec = new HttpsCertificateConfig { Thumbprint = untrustedLocalhost.Thumbprint };
+        using (X509Certificate2? uCert = manager.ResolveServerCertificate(null, untrustedSpec, true, out HttpsCertificateCheckResult untrustedResult))
+        {
+            Assert.NotNull(uCert);
+            Assert.Equal(HttpsCertificateStatus.CustomUntrusted, untrustedResult.Status);
+            Assert.Contains("does not chain to a trusted root", untrustedResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+
+        untrustedSpec.AllowInvalid = true;
+        using (X509Certificate2? allowedCert = manager.ResolveServerCertificate(null, untrustedSpec, true, out HttpsCertificateCheckResult allowedResult))
+        {
+            Assert.NotNull(allowedCert);
+            Assert.Equal(HttpsCertificateStatus.CustomConfigured, allowedResult.Status);
+        }
+
+        // 4. Expired cert, non-localhost cert, and public-only cert (no private key) all fail as CustomInvalid.
+        using X509Certificate2 expiredCert = CreateCustomLocalhostCert(now.AddYears(-2));
+        store.AddStoreCertificate("My", StoreLocation.CurrentUser, CloneWithPrivateKey(expiredCert));
+        Assert.Equal(
+            HttpsCertificateStatus.CustomInvalid,
+            manager.Inspect(optionsCertificate: new HttpsCertificateConfig { Thumbprint = expiredCert.Thumbprint }).Status);
+
+        using X509Certificate2 wrongHostCert = CreateNonDevCert(now);
+        store.AddStoreCertificate("My", StoreLocation.CurrentUser, CloneWithPrivateKey(wrongHostCert));
+        HttpsCertificateCheckResult wrongHostResult = manager.Inspect(
+            optionsCertificate: new HttpsCertificateConfig { Thumbprint = wrongHostCert.Thumbprint });
+        Assert.Equal(HttpsCertificateStatus.CustomInvalid, wrongHostResult.Status);
+        Assert.Contains("localhost", wrongHostResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        using X509Certificate2 pubOnly = X509CertificateLoader.LoadCertificate(untrustedLocalhost.Export(X509ContentType.Cert));
+        var pubStore = new FakeCertificateStore();
+        pubStore.AddPublicOnlyStoreCertificate("My", StoreLocation.CurrentUser, pubOnly);
+        var pubManager = new HttpsCertificateManager(pubStore, new FakeProcessRunner(), () => now);
+        HttpsCertificateCheckResult pubOnlyResult = pubManager.Inspect(
+            optionsCertificate: new HttpsCertificateConfig { Thumbprint = pubOnly.Thumbprint });
+        Assert.Equal(HttpsCertificateStatus.CustomInvalid, pubOnlyResult.Status);
+        Assert.Contains("private key", pubOnlyResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void CustomCertificate_FileLoading_SupportsPfxAndPemWithEnvVarPasswords()
+    {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wlr-cert-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var rsa = RSA.Create(2048);
+            var req = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddDnsName("localhost");
+            san.AddIpAddress(IPAddress.Loopback);
+            req.CertificateExtensions.Add(san.Build());
+            using X509Certificate2 cert = req.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(1));
+
+            string pfxPath = Path.Combine(tempDir, "localhost.pfx");
+            File.WriteAllBytes(pfxPath, cert.Export(X509ContentType.Pfx, "super-secret"));
+
+            string pemCertPath = Path.Combine(tempDir, "localhost.pem");
+            string pemKeyPath = Path.Combine(tempDir, "localhost.key");
+            string encKeyPath = Path.Combine(tempDir, "localhost-enc.key");
+            File.WriteAllText(pemCertPath, cert.ExportCertificatePem());
+            File.WriteAllText(pemKeyPath, rsa.ExportPkcs8PrivateKeyPem());
+            File.WriteAllText(encKeyPath, rsa.ExportEncryptedPkcs8PrivateKeyPem("pem-secret", new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 10000)));
+
+            var store = new FakeCertificateStore();
+            store.AddTrustedRootCertificate(X509CertificateLoader.LoadCertificate(cert.Export(X509ContentType.Cert)));
+
+            var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["WLR_PFX_PWD"] = "super-secret",
+                ["WLR_PEM_PWD"] = "pem-secret",
+            };
+            var manager = new HttpsCertificateManager(store, new FakeProcessRunner(), () => now, key => env.TryGetValue(key, out string? v) ? v : null);
+
+            // 1. PFX with PasswordEnvironmentVariable succeeds.
+            using (X509Certificate2? loadedPfx = manager.ResolveServerCertificate(
+                null,
+                new HttpsCertificateConfig { Path = pfxPath, PasswordEnvironmentVariable = "WLR_PFX_PWD" },
+                allowKestrelConfig: true,
+                out HttpsCertificateCheckResult pfxResult))
+            {
+                Assert.NotNull(loadedPfx);
+                Assert.True(loadedPfx.HasPrivateKey);
+                Assert.Equal(HttpsCertificateStatus.CustomConfigured, pfxResult.Status);
+                Assert.Equal(cert.Thumbprint, loadedPfx.Thumbprint);
+            }
+
+            // 2. Unset PasswordEnvironmentVariable fails with actionable message.
+            HttpsCertificateCheckResult missingEnvResult = manager.Inspect(
+                optionsCertificate: new HttpsCertificateConfig { Path = pfxPath, PasswordEnvironmentVariable = "WLR_MISSING_VAR" });
+            Assert.Equal(HttpsCertificateStatus.CustomInvalid, missingEnvResult.Status);
+            Assert.Contains("WLR_MISSING_VAR", missingEnvResult.ErrorMessage, StringComparison.Ordinal);
+
+            // 3. Unencrypted PEM cert + key succeeds and produces a certificate with a private key.
+            using (X509Certificate2? loadedPem = manager.ResolveServerCertificate(
+                null,
+                new HttpsCertificateConfig { Path = pemCertPath, KeyPath = pemKeyPath },
+                allowKestrelConfig: true,
+                out HttpsCertificateCheckResult pemResult))
+            {
+                Assert.NotNull(loadedPem);
+                Assert.True(loadedPem.HasPrivateKey);
+                Assert.Equal(HttpsCertificateStatus.CustomConfigured, pemResult.Status);
+                Assert.Equal(cert.Thumbprint, loadedPem.Thumbprint);
+            }
+
+            // 4. Encrypted PEM cert + key with PasswordEnvironmentVariable succeeds.
+            using (X509Certificate2? loadedEncPem = manager.ResolveServerCertificate(
+                null,
+                new HttpsCertificateConfig { Path = pemCertPath, KeyPath = encKeyPath, PasswordEnvironmentVariable = "WLR_PEM_PWD" },
+                allowKestrelConfig: true,
+                out HttpsCertificateCheckResult encPemResult))
+            {
+                Assert.NotNull(loadedEncPem);
+                Assert.True(loadedEncPem.HasPrivateKey);
+                Assert.Equal(HttpsCertificateStatus.CustomConfigured, encPemResult.Status);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CustomCertificate_ValidatorTrayMenuAndMdmLockdown_EnforceInvariants()
+    {
+        var validator = new RedirectorOptionsValidator();
+
+        // Mixed store + file fails validation.
+        var mixed = new RedirectorOptions
+        {
+            HttpsCertificate = new HttpsCertificateConfig { Path = "C:\\cert.pfx", Thumbprint = new string('A', 40) },
+        };
+        Assert.True(validator.Validate(null, mixed).Failed);
+
+        // Both thumbprint and subject fails validation.
+        var bothStore = new RedirectorOptions
+        {
+            HttpsCertificate = new HttpsCertificateConfig { Thumbprint = new string('A', 40), Subject = "localhost" },
+        };
+        Assert.True(validator.Validate(null, bothStore).Failed);
+
+        // Invalid store location fails validation.
+        var badLocation = new RedirectorOptions
+        {
+            HttpsCertificate = new HttpsCertificateConfig { Subject = "localhost", Location = "Enterprise" },
+        };
+        Assert.True(validator.Validate(null, badLocation).Failed);
+
+        // Invalid thumbprint length fails validation.
+        var badThumb = new RedirectorOptions
+        {
+            HttpsCertificate = new HttpsCertificateConfig { Thumbprint = "1234" },
+        };
+        Assert.True(validator.Validate(null, badThumb).Failed);
+
+        // KeyPath without Path fails validation.
+        var keyOnly = new RedirectorOptions
+        {
+            HttpsCertificate = new HttpsCertificateConfig { KeyPath = "C:\\localhost.key" },
+        };
+        Assert.True(validator.Validate(null, keyOnly).Failed);
+
+        // Tray menu for CustomInvalid / CustomUntrusted offers Retry Start Server, never Install & Trust Certificate.
+        var customInvalidState = new TrayMenuState(
+            AppVersion: "0.7.1",
+            ServerRunning: false,
+            CertificateStatus: HttpsCertificateStatus.CustomInvalid,
+            ServerUrl: "https://localhost:47443",
+            PackageCount: 1,
+            SourceCount: 0,
+            InspectedEntryCount: 0,
+            SourceOperationInProgress: false,
+            CertificateOperationInProgress: false,
+            LastStartupError: "Custom HTTPS cert invalid");
+        IReadOnlyList<TrayMenuItem> invalidMenu = TrayApplicationContext.BuildMenuItems(customInvalidState);
+        Assert.Equal("Custom HTTPS cert invalid", Assert.Single(invalidMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
+        Assert.DoesNotContain(invalidMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
+        Assert.Single(invalidMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
+
+        var customUntrustedMenu = TrayApplicationContext.BuildMenuItems(customInvalidState with
+        {
+            CertificateStatus = HttpsCertificateStatus.CustomUntrusted,
+            LastStartupError = null,
+        });
+        Assert.Equal("Custom HTTPS cert untrusted", Assert.Single(customUntrustedMenu, m => m.Id == TrayApplicationContext.MenuStatusDetail).Text);
+        Assert.DoesNotContain(customUntrustedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
+        Assert.Single(customUntrustedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
+
+        // MDM AllowUserConfig=false ignores user-file Kestrel:Certificates:Default and honors only machine policy JSON.
+        IConfiguration mergedWithUserKestrel = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kestrel:Certificates:Default:Subject"] = "localhost",
+            })
+            .Build();
+        IConfiguration lockedKestrel = Program.BuildEffectiveKestrelConfiguration(
+            mergedWithUserKestrel,
+            allowUserConfig: false,
+            machinePolicyJsonPath: null);
+        Assert.False(HttpsCertificateManager.HasCustomKestrelCertificate(lockedKestrel));
+
+        IConfiguration unlockedKestrel = Program.BuildEffectiveKestrelConfiguration(
+            mergedWithUserKestrel,
+            allowUserConfig: true,
+            machinePolicyJsonPath: null);
+        Assert.True(HttpsCertificateManager.HasCustomKestrelCertificate(unlockedKestrel));
+    }
+
+    private static X509Certificate2 CreateCustomLocalhostCert(DateTimeOffset now)
+    {
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        san.AddIpAddress(IPAddress.IPv6Loopback);
+        req.CertificateExtensions.Add(san.Build());
+        using X509Certificate2 ephemeral = req.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(1));
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
+    }
+
     private static X509Certificate2 CreateNonDevCert(DateTimeOffset now)
     {
         using var rsa = RSA.Create(2048);
@@ -384,23 +669,35 @@ public sealed class HttpsCertificateTests
 
     private sealed class FakeCertificateStore : IHttpsCertificateStore
     {
-        private readonly List<byte[]> _personalPfx = [];
+        private readonly List<(string StoreName, StoreLocation Location, byte[] Bytes, bool HasPrivateKey)> _storeEntries = [];
         private readonly HashSet<string> _trustedRoots = new(StringComparer.OrdinalIgnoreCase);
 
         public bool ThrowCancelOnRootAdd { get; set; }
-        public int PersonalCertificatesCount => _personalPfx.Count;
+        public int PersonalCertificatesCount => _storeEntries.Count(e => e.StoreName.Equals("My", StringComparison.OrdinalIgnoreCase) && e.Location == StoreLocation.CurrentUser);
         public int TrustedRootCount => _trustedRoots.Count;
 
         public IReadOnlyList<X509Certificate2> GetPersonalCertificates()
-            => _personalPfx
-                .Select(pfx => X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.Exportable))
+            => GetStoreCertificates("My", StoreLocation.CurrentUser);
+
+        public IReadOnlyList<X509Certificate2> GetStoreCertificates(string storeName, StoreLocation location)
+            => _storeEntries
+                .Where(e => e.StoreName.Equals(storeName, StringComparison.OrdinalIgnoreCase) && e.Location == location)
+                .Select(e => e.HasPrivateKey
+                    ? X509CertificateLoader.LoadPkcs12(e.Bytes, null, X509KeyStorageFlags.Exportable)
+                    : X509CertificateLoader.LoadCertificate(e.Bytes))
                 .ToList();
 
         public IReadOnlySet<string> GetTrustedRootThumbprints()
             => new HashSet<string>(_trustedRoots, StringComparer.OrdinalIgnoreCase);
 
         public void AddPersonalCertificate(X509Certificate2 certificate)
-            => _personalPfx.Add(certificate.Export(X509ContentType.Pfx));
+            => AddStoreCertificate("My", StoreLocation.CurrentUser, certificate);
+
+        public void AddStoreCertificate(string storeName, StoreLocation location, X509Certificate2 certificate)
+            => _storeEntries.Add((storeName, location, certificate.Export(X509ContentType.Pfx), true));
+
+        public void AddPublicOnlyStoreCertificate(string storeName, StoreLocation location, X509Certificate2 certificate)
+            => _storeEntries.Add((storeName, location, certificate.Export(X509ContentType.Cert), false));
 
         public void AddTrustedRootCertificate(X509Certificate2 publicCertificate)
         {

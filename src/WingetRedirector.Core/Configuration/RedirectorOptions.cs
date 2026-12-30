@@ -29,6 +29,8 @@ public sealed class RedirectorOptions
         "winget-local-redirector",
         "metadata-cache.json");
 
+    public HttpsCertificateConfig? HttpsCertificate { get; set; }
+
     public List<PackageMappingConfig> Packages { get; set; } = [];
 
     public List<PipelineSourceConfig> PipelineSources { get; set; } = [];
@@ -44,4 +46,45 @@ public sealed class RedirectorOptions
     public List<GitHubPackageConfig> GitHubPackages { get; set; } = [];
 
     public List<GitHubSourceConfig> GitHubSources { get; set; } = [];
+}
+
+public sealed class HttpsCertificateConfig
+{
+    public string? Thumbprint { get; set; }
+
+    public string? Subject { get; set; }
+
+    public string? Store { get; set; }
+
+    public string? Location { get; set; }
+
+    public string? Path { get; set; }
+
+    public string? KeyPath { get; set; }
+
+    public string? PasswordEnvironmentVariable { get; set; }
+
+    public bool AllowInvalid { get; set; }
+
+    public bool HasAnySetting =>
+        !string.IsNullOrWhiteSpace(Thumbprint)
+        || !string.IsNullOrWhiteSpace(Subject)
+        || !string.IsNullOrWhiteSpace(Store)
+        || !string.IsNullOrWhiteSpace(Location)
+        || !string.IsNullOrWhiteSpace(Path)
+        || !string.IsNullOrWhiteSpace(KeyPath)
+        || !string.IsNullOrWhiteSpace(PasswordEnvironmentVariable)
+        || AllowInvalid;
+
+    public HttpsCertificateConfig Clone() => new()
+    {
+        Thumbprint = Thumbprint,
+        Subject = Subject,
+        Store = Store,
+        Location = Location,
+        Path = Path,
+        KeyPath = KeyPath,
+        PasswordEnvironmentVariable = PasswordEnvironmentVariable,
+        AllowInvalid = AllowInvalid,
+    };
 }

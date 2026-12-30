@@ -176,6 +176,7 @@ internal sealed class SettingsDscHandler(string defaultConfigPath) : RedirectorD
             CallerHeaderSecret = options.CallerHeaderSecret,
             RequireBranchFilter = options.RequireBranchFilter,
             MetadataCachePath = options.MetadataCachePath,
+            HttpsCertificate = options.HttpsCertificate?.Clone(),
         };
         return DscJsonHelpers.SerializeToObject(state, DscJsonContext.Default.DscSettingsResource);
     }
@@ -305,6 +306,7 @@ internal sealed class ConfigDscHandler(string defaultConfigPath) : RedirectorDsc
             CallerHeaderSecret = options.CallerHeaderSecret,
             RequireBranchFilter = options.RequireBranchFilter,
             MetadataCachePath = options.MetadataCachePath,
+            HttpsCertificate = options.HttpsCertificate?.Clone(),
             Packages = options.Packages,
             PipelineSources = options.PipelineSources,
             FeedPackages = options.FeedPackages,

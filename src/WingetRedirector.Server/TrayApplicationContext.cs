@@ -125,11 +125,19 @@ internal sealed class TrayApplicationContext : IDisposable
 
         if (!_serverRunning)
         {
-            if (_certificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured)
+            if (_certificateStatus is HttpsCertificateStatus.Trusted
+                or HttpsCertificateStatus.CustomConfigured
+                or HttpsCertificateStatus.CustomInvalid
+                or HttpsCertificateStatus.CustomUntrusted)
             {
                 string startupMessage = initialStartupError?.DetailedMessage
-                    ?? "The HTTPS server failed to start. Right-click the tray icon to open logs, edit user config, or retry.";
-                _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, TrayBalloonSeverity.Error);
+                    ?? (_certificateStatus is HttpsCertificateStatus.CustomInvalid or HttpsCertificateStatus.CustomUntrusted
+                        ? HttpsCertificateManager.FormatActionableGuidance(_certificateStatus)
+                        : "The HTTPS server failed to start. Right-click the tray icon to open logs, edit user config, or retry.");
+                TrayBalloonSeverity severity = _certificateStatus == HttpsCertificateStatus.CustomUntrusted
+                    ? TrayBalloonSeverity.Warning
+                    : TrayBalloonSeverity.Error;
+                _trayHost.ShowBalloonTip("WinGet Local Redirector", startupMessage, severity);
             }
             else
             {
@@ -188,13 +196,24 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         string title = serverRunning
             ? $"WinGet Local Redirector ({serverUrl})"
-            : certificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured
-                ? string.IsNullOrWhiteSpace(lastStartupError)
-                    ? "WinGet Local Redirector (server stopped)"
-                    : $"WinGet Local Redirector ({lastStartupError} - stopped)"
-                : certificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                    ? "WinGet Local Redirector (HTTPS certificate untrusted - stopped)"
-                    : "WinGet Local Redirector (HTTPS certificate required - stopped)";
+            : certificateStatus switch
+            {
+                HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured =>
+                    string.IsNullOrWhiteSpace(lastStartupError)
+                        ? "WinGet Local Redirector (server stopped)"
+                        : $"WinGet Local Redirector ({lastStartupError} - stopped)",
+                HttpsCertificateStatus.CustomInvalid =>
+                    string.IsNullOrWhiteSpace(lastStartupError)
+                        ? "WinGet Local Redirector (custom HTTPS cert invalid - stopped)"
+                        : $"WinGet Local Redirector ({lastStartupError} - stopped)",
+                HttpsCertificateStatus.CustomUntrusted =>
+                    string.IsNullOrWhiteSpace(lastStartupError)
+                        ? "WinGet Local Redirector (custom HTTPS cert untrusted - stopped)"
+                        : $"WinGet Local Redirector ({lastStartupError} - stopped)",
+                HttpsCertificateStatus.PresentButUntrusted =>
+                    "WinGet Local Redirector (HTTPS certificate untrusted - stopped)",
+                _ => "WinGet Local Redirector (HTTPS certificate required - stopped)",
+            };
         return title.Length > 127 ? title[..127] : title;
     }
 
@@ -213,7 +232,10 @@ internal sealed class TrayApplicationContext : IDisposable
     internal static IReadOnlyList<TrayMenuItem> BuildMenuItems(TrayMenuState state)
     {
         string shortVersion = FormatShortVersion(state.AppVersion);
-        bool certReady = state.CertificateStatus is HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured;
+        bool isCustomCert = state.CertificateStatus is HttpsCertificateStatus.CustomConfigured
+            or HttpsCertificateStatus.CustomInvalid
+            or HttpsCertificateStatus.CustomUntrusted;
+        bool showRetryWhenStopped = state.CertificateStatus == HttpsCertificateStatus.Trusted || isCustomCert;
 
         string statusHeader = state.ServerRunning
             ? $"v{shortVersion} · Running"
@@ -221,11 +243,17 @@ internal sealed class TrayApplicationContext : IDisposable
 
         string statusDetail = state.ServerRunning
             ? state.ServerUrl
-            : certReady
-                ? (string.IsNullOrWhiteSpace(state.LastStartupError) ? "Server failed to start" : state.LastStartupError)
-                : state.CertificateStatus == HttpsCertificateStatus.PresentButUntrusted
-                    ? "HTTPS certificate untrusted"
-                    : "HTTPS certificate required";
+            : state.CertificateStatus switch
+            {
+                HttpsCertificateStatus.Trusted or HttpsCertificateStatus.CustomConfigured =>
+                    string.IsNullOrWhiteSpace(state.LastStartupError) ? "Server failed to start" : state.LastStartupError,
+                HttpsCertificateStatus.CustomInvalid =>
+                    string.IsNullOrWhiteSpace(state.LastStartupError) ? "Custom HTTPS cert invalid" : state.LastStartupError,
+                HttpsCertificateStatus.CustomUntrusted =>
+                    string.IsNullOrWhiteSpace(state.LastStartupError) ? "Custom HTTPS cert untrusted" : state.LastStartupError,
+                HttpsCertificateStatus.PresentButUntrusted => "HTTPS certificate untrusted",
+                _ => "HTTPS certificate required",
+            };
 
         List<TrayMenuItem> items =
         [
@@ -266,7 +294,7 @@ internal sealed class TrayApplicationContext : IDisposable
 
         if (!state.ServerRunning)
         {
-            if (certReady)
+            if (showRetryWhenStopped)
             {
                 items.Add(new TrayMenuItem(
                     MenuRetryStartServer,
@@ -296,7 +324,7 @@ internal sealed class TrayApplicationContext : IDisposable
         items.Add(new TrayMenuItem(MenuCopyCommand, "Copy 'winget source add'", Kind: TrayMenuItemKind.Action, Glyph: "\uE8C8"));
         items.Add(new TrayMenuItem(0, null, IsSeparator: true, Kind: TrayMenuItemKind.Separator));
 
-        if (state.ServerRunning && state.CertificateStatus != HttpsCertificateStatus.CustomConfigured)
+        if (state.ServerRunning && !isCustomCert)
         {
             items.Add(new TrayMenuItem(
                 MenuInstallHttpsCert,
@@ -775,7 +803,7 @@ internal sealed class TrayApplicationContext : IDisposable
         }
 
         WebApplication newApp = await _startServerAsync(cancellationToken).ConfigureAwait(false);
-        HttpsCertificateStatus inspectedStatus = _certificateManager.Inspect(newApp.Configuration).Status;
+        HttpsCertificateStatus inspectedStatus = Program.InspectEffectiveCertificate(newApp, _certificateManager).Status;
 
         lock (_stateLock)
         {

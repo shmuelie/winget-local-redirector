@@ -176,6 +176,18 @@
       </elements>
     </policy>
 
+    <policy name="HttpsCertificateJson"
+            class="Both"
+            displayName="$(string.Pol_HttpsCertificateJson)"
+            explainText="$(string.Pol_HttpsCertificateJson_Help)"
+            presentation="$(presentation.Pres_HttpsCertificateJson)"
+            key="Software\Policies\Shmuelie\WingetLocalRedirector">
+      <parentCategory ref="ServerSettings" />
+      <elements>
+        <text id="HttpsCertificateJson_Text" valueName="HttpsCertificateJson" required="true" maxLength="2048" />
+      </elements>
+    </policy>
+
     <!-- Structured Catalog JSON Policies -->
     <policy name="ConfigJson"
             class="Both"

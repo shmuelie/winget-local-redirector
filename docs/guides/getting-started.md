@@ -16,6 +16,7 @@ WinGet requires HTTPS (`https://`) for REST sources. You can install and trust t
   ```powershell
   dotnet dev-certs https --trust
   ```
+- **Using a custom or enterprise PKI certificate**: Configure `Redirector:HttpsCertificate` (Windows certificate store thumbprint/subject in `CurrentUser` or `LocalMachine`, PFX file, or PEM cert+key) or `Kestrel:Certificates:Default` in `appsettings.json` — see the [Configuration Reference](../reference/configuration.md#custom-https-certificates-redirectorhttpscertificate-or-kestrelcertificatesdefault).
 
 <figure class="app-screenshot">
   <a href="../../store/screenshots/04-https-cert-and-cli.png">

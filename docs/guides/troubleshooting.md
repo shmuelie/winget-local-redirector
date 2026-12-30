@@ -19,8 +19,9 @@ description: Security architecture, loopback TLS setup, token isolation, CallerH
 
 WinGet rejects untrusted localhost HTTPS certificates. Either:
 
-- Right-click the system-tray icon and select **Install & Trust HTTPS Certificate** (works with or without the .NET SDK installed, and starts the HTTPS server automatically), or
-- Run `dotnet dev-certs https --trust` in a terminal.
+- Right-click the system-tray icon and select **Install & Trust Certificate** (works with or without the .NET SDK installed, and starts the HTTPS server automatically), or
+- Run `dotnet dev-certs https --trust` in a terminal, or
+- Configure an enterprise/custom localhost certificate via `Redirector:HttpsCertificate` or `Kestrel:Certificates:Default` (see [Configuration Reference](../reference/configuration.md#custom-https-certificates-redirectorhttpscertificate-or-kestrelcertificatesdefault)). If a custom certificate fails validation (missing file, expired, missing private key, missing `localhost`/`127.0.0.1` SAN, or untrusted CA), the tray stays in degraded mode with **Retry Start Server** and logs the exact reason in `redirector.log`.
 
 Verify the server is reachable over HTTPS:
 
