@@ -9,6 +9,13 @@ WinGet Local Redirector ships **11 native DSC v3 resources** under the `Shmuelie
 
 Because they are native command-based (and JSON-RPC 2.0) resources rather than legacy MOF scripts, they run in the invoking user's context, work under MSIX Desktop Bridge `%APPDATA%` redirection, preserve unrelated JSON keys (`$schema`, `Logging`, `Kestrel`), validate every change with `RedirectorOptionsValidator` before atomic save, support `--what-if` dry runs, and trigger live hot-reload in the running tray server.
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/05-dsc-v3-configuration.png">
+    <img src="../../store/screenshots/05-dsc-v3-configuration.png" alt="Configure settings, pipelines, feeds, and GitHub sources declaratively using built-in Microsoft DSC v3 resources." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Configure settings, pipelines, feeds, and GitHub sources declaratively using built-in Microsoft DSC v3 resources.</figcaption>
+</figure>
+
 ## Available Resources
 
 | Resource Type | Scope / Key | Operations |

@@ -7,6 +7,13 @@ description: Serve Windows binaries from NuGet, npm, PyPI, and Cargo Azure Artif
 
 WinGet Local Redirector can serve Windows binaries and installers stored in **Azure Artifacts** feeds (`NuGet`, `Npm`, `PyPi`, and `Cargo`) using your local Entra ID WAM credentials.
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/03-feeds-and-github-releases.png">
+    <img src="../../store/screenshots/03-feeds-and-github-releases.png" alt="Install Windows tools from Azure Artifacts NuGet, npm, PyPI, and Cargo feeds alongside private GitHub Releases." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Install Windows tools from Azure Artifacts NuGet, npm, PyPI, and Cargo feeds alongside private GitHub Releases.</figcaption>
+</figure>
+
 ## Supported Protocols
 
 | Protocol | Archive Format | Extracted Metadata | Transcoding / Streaming |

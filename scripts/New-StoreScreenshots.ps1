@@ -149,34 +149,30 @@ html, body {
 .c-red { color: #E74856; }
 .c-teal { color: #2EE6CE; }
 
-/* Authentic Windows 11 system-tray context menu overlay */
+/* Authentic Windows 11 WinUI 3 MenuFlyout tray context menu */
 .win11-menu {
-  position: absolute; right: 44px; top: 32px; width: 410px;
+  position: absolute; right: 44px; top: 32px; width: 296px;
   background: rgba(44, 44, 44, 0.97);
   border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 10px;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72);
-  padding: 6px;
-  font-family: 'Segoe UI', sans-serif;
+  padding: 5px;
+  font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
   color: #F3F3F3;
 }
-.win11-menu-head {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px 12px 12px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
-  margin-bottom: 4px;
-}
-.win11-menu-head svg { width: 28px; height: 28px; flex-shrink: 0; }
-.win11-menu-title { font-size: 14.5px; font-weight: 600; color: #FFFFFF; }
-.win11-menu-sub { font-size: 12.5px; color: #6CCB5F; margin-top: 1px; }
 .win11-mi {
-  padding: 9px 14px; border-radius: 6px; font-size: 14.5px; color: #F3F3F3;
-  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 12px; border-radius: 5px; font-size: 13.5px; color: #F3F3F3;
+  display: flex; align-items: center; gap: 11px;
 }
 .win11-mi.hover { background: rgba(255,255,255,0.09); }
-.win11-mi.disabled { color: #8A8A8A; }
-.win11-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 5px 8px; }
-.win11-badge { font-size: 11.5px; color: #A6D8FF; }
+.win11-mi.header { color: #B4B4B4; font-size: 12.5px; padding: 4px 12px; }
+.win11-mi.header.primary { color: #E8E8E8; font-weight: 600; font-size: 13px; padding-top: 6px; }
+.win11-glyph {
+  width: 16px; text-align: center; font-size: 13px; color: #D0D0D0; flex-shrink: 0;
+  font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets', 'Segoe UI Symbol', sans-serif;
+}
+.win11-glyph.ok { color: #6CCB5F; }
+.win11-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 6px; }
 
 /* Authentic Windows 11 notification toast */
 .win11-toast {
@@ -285,17 +281,17 @@ $s1 = @"
   </div>
   <div class="wt-body">
     <div class="wt-pane"><span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr --version</span>
-<span class="c-cyan">0.7.0+win-x64</span>
+<span class="c-cyan">0.7.1+win-x64</span>
 
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr source add --elevate</span>
 <span class="c-softgreen">Registered WinGet REST source 'Local.AdoRedirector'</span>
-  URL:         <span class="c-cyan">https://localhost:50443</span>
+  URL:         <span class="c-cyan">https://localhost:47443</span>
   Type:        Microsoft.Rest
   Trust Level: Trusted
 
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr source status</span>
   Source Name: <span class="c-cyan">Local.AdoRedirector</span>
-  Endpoint:    <span class="c-cyan">https://localhost:50443</span>
+  Endpoint:    <span class="c-cyan">https://localhost:47443</span>
   Registered:  <span class="c-softgreen">Yes</span>
   Server:      <span class="c-softgreen">Healthy (WinGet REST Source 1.28.0)</span>
   HTTPS Cert:  <span class="c-softgreen">Trusted (CurrentUser\Root)</span>
@@ -304,30 +300,28 @@ $s1 = @"
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">winget source list</span>
 Name                Argument                Explicit
 ----------------------------------------------------
-Local.AdoRedirector https://localhost:50443 false
+Local.AdoRedirector https://localhost:47443 false
 msstore             https://storeedgefd...  false
 winget              https://cdn.winget...   false</div>
 
     <div class="win11-menu">
-      <div class="win11-menu-head">
-        $svgMarkup
-        <div>
-          <div class="win11-menu-title">Local Redirector for WinGet</div>
-          <div class="win11-menu-sub">Running on https://localhost:50443</div>
-        </div>
-      </div>
-      <div class="win11-mi hover"><span>Add to WinGet Sources</span><span class="win11-badge">UAC</span></div>
-      <div class="win11-mi"><span>Remove from WinGet Sources</span></div>
-      <div class="win11-mi"><span>Copy 'winget source add' Command</span></div>
+      <div class="win11-mi header primary"><span class="win11-glyph ok">&#xE73E;</span><span>v0.7.1 &middot; Running</span></div>
+      <div class="win11-mi header"><span class="win11-glyph"></span><span>https://localhost:47443</span></div>
+      <div class="win11-mi header"><span class="win11-glyph"></span><span>4 pkgs, 2 sources &middot; 12 cached</span></div>
       <div class="win11-sep"></div>
-      <div class="win11-mi"><span>Install &amp; Trust HTTPS Certificate</span><span class="win11-badge">Trusted</span></div>
-      <div class="win11-mi"><span>Open User Config (appsettings.json)</span></div>
-      <div class="win11-mi"><span>Open Log Folder</span></div>
+      <div class="win11-mi hover"><span class="win11-glyph">&#xE710;</span><span>Add to WinGet Sources</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE74D;</span><span>Remove WinGet Source</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE8C8;</span><span>Copy 'winget source add'</span></div>
       <div class="win11-sep"></div>
-      <div class="win11-mi"><span>Refresh Build List</span></div>
-      <div class="win11-mi"><span>Clear Metadata Cache</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xEB95;</span><span>Install &amp; Trust Certificate</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE77B;</span><span>Sign In / Refresh ADO</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE73E;</span><span>Start with Windows</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE713;</span><span>Open User Config</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE9F5;</span><span>Open Logs</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE72C;</span><span>Refresh Build List</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xEA99;</span><span>Clear Metadata Cache</span></div>
       <div class="win11-sep"></div>
-      <div class="win11-mi"><span>Exit</span></div>
+      <div class="win11-mi"><span class="win11-glyph">&#xE7E8;</span><span>Exit</span></div>
     </div>
   </div>
   <div class="win11-taskbar">
@@ -364,7 +358,7 @@ Contoso Private Agent <span class="c-cyan">Contoso.PrivateAgent</span>      3.2.
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">winget install Contoso.DesktopApp --source Local.AdoRedirector</span>
 Found Contoso Desktop App [<span class="c-cyan">Contoso.DesktopApp</span>] Version 2.14.0.482
 This application is licensed to you by its owner.
-Downloading <span class="c-sky">https://localhost:50443/artifacts/Contoso.DesktopApp/482/msix-x64</span>
+Downloading <span class="c-sky">https://localhost:47443/artifacts/Contoso.DesktopApp/482/msix-x64</span>
   <span class="c-softgreen">&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;</span>  48.2 MB / 48.2 MB
 <span class="c-softgreen">Successfully verified installer hash</span>
 Starting package install...
@@ -374,7 +368,7 @@ Starting package install...
 No applicable upgrade found.</div>
 
     <div class="wt-pane" style="flex:0.75;font-size:17px;"><span class="c-dim"># Live loopback server log (wlr --console)</span>
-<span class="c-dim">16:02:11</span> <span class="c-softgreen">info</span>  Listening on https://localhost:50443
+<span class="c-dim">16:02:11</span> <span class="c-softgreen">info</span>  Listening on https://localhost:47443
 <span class="c-dim">16:02:14</span> <span class="c-softgreen">info</span>  GET /information -&gt; 200 (REST 1.28.0)
 <span class="c-dim">16:02:14</span> <span class="c-softgreen">info</span>  POST /manifestSearch -&gt; 4 packages
 <span class="c-dim">16:02:15</span> <span class="c-cyan">auth</span>  Entra ID WAM silent token acquired
@@ -415,12 +409,12 @@ Description: Internal CLI package from Azure Artifacts feed Tools@Release
 Installer:
   Installer Type: zip (nested portable)
   Architecture: x64
-  Download Url: <span class="c-sky">https://localhost:50443/feed-artifacts/Contoso.CliTool/1.8.3/x64</span>
+  Download Url: <span class="c-sky">https://localhost:47443/feed-artifacts/Contoso.CliTool/1.8.3/x64</span>
   SHA256: <span class="c-yellow">8e4c1a9f2d7b...39c4</span>
 
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">winget install Contoso.CliTool --source Local.AdoRedirector</span>
 Found Contoso CLI Tool [<span class="c-cyan">Contoso.CliTool</span>] Version 1.8.3
-Downloading <span class="c-sky">https://localhost:50443/feed-artifacts/Contoso.CliTool/1.8.3/x64</span>
+Downloading <span class="c-sky">https://localhost:47443/feed-artifacts/Contoso.CliTool/1.8.3/x64</span>
   <span class="c-softgreen">&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;</span>  14.6 MB / 14.6 MB
 <span class="c-softgreen">Successfully verified installer hash</span>
 Extracting archive...
@@ -428,7 +422,7 @@ Extracting archive...
 
     <div class="wt-pane"><span class="c-teal">PS C:\&gt;</span> <span class="c-white">winget install Contoso.PrivateAgent --source Local.AdoRedirector</span>
 Found Contoso Private Agent [<span class="c-cyan">Contoso.PrivateAgent</span>] Version 3.2.1
-Downloading <span class="c-sky">https://localhost:50443/github-artifacts/Contoso.PrivateAgent/v3.2.1/msi-x64</span>
+Downloading <span class="c-sky">https://localhost:47443/github-artifacts/Contoso.PrivateAgent/v3.2.1/msi-x64</span>
   <span class="c-softgreen">&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;&#x2588;</span>  29.1 MB / 29.1 MB
 <span class="c-softgreen">Successfully verified installer hash</span>
 Starting package install...
@@ -459,7 +453,7 @@ $s4 = @"
   </div>
   <div class="wt-body">
     <div class="wt-pane"><span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr --help</span>
-<span class="c-white">Local Redirector for WinGet (0.7.0)</span>
+<span class="c-white">Local Redirector for WinGet (0.7.1)</span>
 Loopback HTTPS WinGet REST Source (1.28.0) for Azure Pipelines,
 Azure Artifacts feeds, and GitHub Releases.
 
@@ -478,7 +472,7 @@ Azure Artifacts feeds, and GitHub Releases.
 <span class="c-teal">PS C:\&gt;</span> <span class="c-white">wlr source status --json</span>
 {
   <span class="c-sky">"SourceName"</span>: <span class="c-yellow">"Local.AdoRedirector"</span>,
-  <span class="c-sky">"Endpoint"</span>: <span class="c-yellow">"https://localhost:50443"</span>,
+  <span class="c-sky">"Endpoint"</span>: <span class="c-yellow">"https://localhost:47443"</span>,
   <span class="c-sky">"Registered"</span>: <span class="c-softgreen">true</span>,
   <span class="c-sky">"ServerHealthy"</span>: <span class="c-softgreen">true</span>,
   <span class="c-sky">"RestApiVersion"</span>: <span class="c-yellow">"1.28.0"</span>,
@@ -488,7 +482,7 @@ Azure Artifacts feeds, and GitHub Releases.
     <div class="win11-toast">
       <div class="toast-app">$svgMarkup<span>Local Redirector for WinGet</span></div>
       <div class="toast-title">HTTPS certificate installed and trusted</div>
-      <div class="toast-body">Localhost TLS certificate added to CurrentUser\Root. Server is now listening on https://localhost:50443 (WinGet REST Source 1.28.0).</div>
+      <div class="toast-body">Localhost TLS certificate added to CurrentUser\Root. Server is now listening on https://localhost:47443 (WinGet REST Source 1.28.0).</div>
     </div>
   </div>
 </div>
@@ -515,7 +509,7 @@ $s5 = @"
     <span class="c-sky">type</span>: <span class="c-teal">Shmuelie.WinGetLocalRedirector/Settings</span>
     <span class="c-sky">properties</span>:
       DefaultOrganization: https://dev.azure.com/contoso/
-      Port: <span class="c-amber">50443</span>
+      Port: <span class="c-amber">47443</span>
       BuildsPerPackage: <span class="c-amber">5</span>
 
   - <span class="c-sky">name</span>: Add Desktop App Pipeline
@@ -586,7 +580,7 @@ $s6 = @"
   <span class="j-key">"`$schema"</span>: <span class="j-str">"https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json"</span>,
   <span class="j-key">"Redirector"</span>: {
     <span class="j-key">"SourceIdentifier"</span>: <span class="j-str">"Local.AdoRedirector"</span>,
-    <span class="j-key">"Port"</span>: <span class="j-num">50443</span>,
+    <span class="j-key">"Port"</span>: <span class="j-num">47443</span>,
     <span class="j-key">"DefaultOrganization"</span>: <span class="j-str">"https://dev.azure.com/contoso/"</span>,
     <span class="j-key">"Packages"</span>: [
       {

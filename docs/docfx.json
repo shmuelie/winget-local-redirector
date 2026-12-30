@@ -32,6 +32,13 @@
         "dest": "images"
       },
       {
+        "src": "../store/screenshots",
+        "files": [
+          "*.png"
+        ],
+        "dest": "images/screenshots"
+      },
+      {
         "files": [
           "robots.txt"
         ]

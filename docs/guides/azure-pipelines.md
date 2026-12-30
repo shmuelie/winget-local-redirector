@@ -7,6 +7,13 @@ description: Serve Azure Pipelines build artifacts in WinGet using Entra ID WAM 
 
 WinGet Local Redirector serves succeeded Azure Pipelines builds directly using your signed-in Windows Entra ID account via the MSAL Windows Account Manager (WAM) broker.
 
+<figure class="app-screenshot">
+  <a href="../../store/screenshots/02-winget-install-pipelines.png">
+    <img src="../../store/screenshots/02-winget-install-pipelines.png" alt="Search and install private Azure Pipelines build artifacts directly with standard winget commands." width="1920" height="1080" loading="lazy" />
+  </a>
+  <figcaption>Search and install private Azure Pipelines build artifacts directly with standard winget commands.</figcaption>
+</figure>
+
 ## Authentication
 
 - Uses `AcquireTokenSilent` with your signed-in Windows Entra ID account and falls back to an interactive WAM broker prompt parented to the tray window when needed.
