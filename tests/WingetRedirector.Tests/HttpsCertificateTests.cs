@@ -246,8 +246,12 @@ public sealed class HttpsCertificateTests
     }
 
     [Fact]
-    public void WinUiTrayContextMenuHost_ResolvesLightDarkAndHighContrastThemes()
+    public void WinUiTrayContextMenuHost_ConstructsAndDisposesWithoutCoreWindowAndResolvesThemes()
     {
+        using var host = new WinUiTrayContextMenuHost();
+        Assert.False(host.PreTranslateMessage(nint.Zero));
+        host.OnSystemThemeChanged();
+
         Assert.Equal(
             Microsoft.UI.Xaml.ElementTheme.Default,
             WinUiTrayContextMenuHost.ResolveElementTheme(isHighContrast: true, backgroundR: 0, backgroundG: 0, backgroundB: 0));

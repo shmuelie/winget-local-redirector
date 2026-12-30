@@ -178,15 +178,7 @@ foreach ($arch in $archs) {
 
     $priConfig = Join-Path $resolvedOutput "priconfig-$arch.xml"
     $priOut = Join-Path $layoutDir 'resources.pri'
-    $priConfigXml = @'
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<resources targetOsVersion="10.0.0" majorVersion="1">
-  <packaging>
-    <autoResourcePackage qualifier="Language"/>
-    <autoResourcePackage qualifier="Scale"/>
-    <autoResourcePackage qualifier="DXFeatureLevel"/>
-  </packaging>
-  <index root="\" startIndexAt="Assets">
+    $priDefaultBlock = @'
     <default>
       <qualifier name="Language" value="en-US"/>
       <qualifier name="Contrast" value="standard"/>
@@ -201,27 +193,31 @@ foreach ($arch in $archs) {
       <qualifier name="DeviceFamily" value="Universal"/>
       <qualifier name="Custom" value=""/>
     </default>
+'@
+    $priIndexBlocks = New-Object 'System.Collections.Generic.List[string]'
+    $priIndexBlocks.Add(@"
+  <index root="\" startIndexAt="Assets">
+$priDefaultBlock
     <indexer-config type="folder" foldernameAsQualifier="true" filenameAsQualifier="true" qualifierDelimiter="."/>
   </index>
-  <index root="\" startIndexAt="\">
-    <default>
-      <qualifier name="Language" value="en-US"/>
-      <qualifier name="Contrast" value="standard"/>
-      <qualifier name="Scale" value="100"/>
-      <qualifier name="HomeRegion" value="001"/>
-      <qualifier name="TargetSize" value="256"/>
-      <qualifier name="LayoutDirection" value="LTR"/>
-      <qualifier name="Theme" value="dark"/>
-      <qualifier name="AlternateForm" value=""/>
-      <qualifier name="DXFeatureLevel" value="DX9"/>
-      <qualifier name="Configuration" value=""/>
-      <qualifier name="DeviceFamily" value="Universal"/>
-      <qualifier name="Custom" value=""/>
-    </default>
+"@)
+    foreach ($priFile in (Get-ChildItem -Path $layoutDir -Filter '*.pri' -File | Sort-Object Name)) {
+        if ($priFile.Name -eq 'resources.pri' -or $priFile.Name -like 'resources.*.pri') {
+            continue
+        }
+        $priIndexBlocks.Add(@"
+  <index root="\" startIndexAt="$($priFile.Name)">
+$priDefaultBlock
     <indexer-config type="PRI"/>
   </index>
+"@)
+    }
+    $priConfigXml = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<resources targetOsVersion="10.0.0" majorVersion="1">
+$($priIndexBlocks -join "`n")
 </resources>
-'@
+"@
     Set-Content -Path $priConfig -Value $priConfigXml -Encoding UTF8
     & $makepri new /pr $layoutDir /cf $priConfig /mn (Join-Path $layoutDir 'AppxManifest.xml') /of $priOut /o | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makepri new failed for $arch" }
