@@ -16,7 +16,7 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
   "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
   "Redirector": {
     "SourceIdentifier": "Local.AdoRedirector",
-    "Port": 50443
+    "Port": 47443
   }
 }
 ```
@@ -29,7 +29,7 @@ Add `"$schema"` to the top of your `appsettings.json` for autocomplete, descript
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `SourceIdentifier` | `string` (min length 3) | `"Local.AdoRedirector"` | WinGet REST Source identifier returned by `/information`. |
-| `Port` | `integer` (`1`–`65535`) | `50443` | Loopback HTTPS listen port. Requires server restart to take effect. |
+| `Port` | `integer` (`1`–`65535`) | `47443` | Loopback HTTPS listen port (defaults below the Windows dynamic port range `49152`–`65535`). Requires server restart to take effect. |
 | `DefaultOrganization` | `string` (HTTPS URI) | `"https://dev.azure.com/myorg/"` | Default Azure DevOps organization URL for ADO packages and sources. |
 | `DefaultTenantId` | `string` | `"organizations"` | Default Entra ID tenant ID (or `"organizations"`). |
 | `BuildsPerPackage` | `integer` (`>= 1`) | `5` | Default number of recent builds / versions / releases exposed per package. |

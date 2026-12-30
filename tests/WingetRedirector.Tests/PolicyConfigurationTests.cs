@@ -194,7 +194,7 @@ public sealed class PolicyConfigurationTests : IDisposable
         EffectiveConfigurationResult scalarsLocked = PolicyConfigurationResolver.ResolveEffectiveOptions(
             null, userOptions, null, Path.Combine(_tempDir, "missing.json"), reg);
         Assert.Equal("Local.AdoRedirector", scalarsLocked.Options.SourceIdentifier);
-        Assert.Equal(50443, scalarsLocked.Options.Port);
+        Assert.Equal(47443, scalarsLocked.Options.Port);
         Assert.Equal(2, scalarsLocked.Options.Packages.Count);
         Assert.False(scalarsLocked.PolicyStatus.AllowUserConfig);
         Assert.True(scalarsLocked.PolicyStatus.AllowUserSources);
@@ -267,7 +267,7 @@ public sealed class PolicyConfigurationTests : IDisposable
             {
               "Redirector": {
                 "SourceIdentifier": "User.Source",
-                "Port": 50443
+                "Port": 47443
               }
             }
             """);
@@ -308,7 +308,7 @@ public sealed class PolicyConfigurationTests : IDisposable
     public void TrayMenu_IndicatesActivePolicyAndDisablesOpenUserConfigWhenLocked()
     {
         var activeUnlocked = new TrayMenuState(
-            "0.7.1", true, HttpsCertificateStatus.Trusted, "https://localhost:50443", 2, 1, 0, false, false,
+            "0.7.1", true, HttpsCertificateStatus.Trusted, "https://localhost:47443", 2, 1, 0, false, false,
             IsPolicyActive: true, AllowUserConfig: true, AllowUserSources: true);
         IReadOnlyList<TrayMenuItem> items1 = TrayApplicationContext.BuildMenuItems(activeUnlocked);
         Assert.Contains("MDM Policy", items1[0].Text, StringComparison.Ordinal);

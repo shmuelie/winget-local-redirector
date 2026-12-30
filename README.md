@@ -49,7 +49,7 @@ A localhost .NET 11 ASP.NET Core **WinGet REST Source (`1.28.0`)** hosted in a W
    wlr source remove --elevate
 
    # Or manually via winget
-   winget source add -n "local-ado" -a "https://localhost:50443" -t "Microsoft.Rest"
+   winget source add -n "local-ado" -a "https://localhost:47443" -t "Microsoft.Rest"
    ```
 
 ## Cutting a Release
@@ -69,7 +69,7 @@ Edit `%APPDATA%\winget-local-redirector\appsettings.json` (or `Open User Config`
   "$schema": "https://raw.githubusercontent.com/shmuelie/winget-local-redirector/main/schemas/appsettings.schema.json",
   "Redirector": {
     "SourceIdentifier": "Local.AdoRedirector",
-    "Port": 50443,
+    "Port": 47443,
     "DefaultOrganization": "https://dev.azure.com/myorg/",
     "DefaultTenantId": "organizations",
     "BuildsPerPackage": 5,
@@ -164,7 +164,7 @@ resources:
     type: Shmuelie.WinGetLocalRedirector/Settings
     properties:
       DefaultOrganization: https://dev.azure.com/myorg/
-      Port: 50443
+      Port: 47443
       BuildsPerPackage: 5
   - name: Add MyApp Pipeline Package
     type: Shmuelie.WinGetLocalRedirector/Package

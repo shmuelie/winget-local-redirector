@@ -40,7 +40,7 @@ resources:
     type: Shmuelie.WinGetLocalRedirector/Settings
     properties:
       SourceIdentifier: Local.AdoRedirector
-      Port: 50443
+      Port: 47443
       DefaultOrganization: https://dev.azure.com/myorg/
       BuildsPerPackage: 5
 

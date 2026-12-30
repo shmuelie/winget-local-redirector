@@ -1,5 +1,7 @@
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.Configuration;
 using WingetRedirector.Core;
 using WingetRedirector.Server;
@@ -49,7 +51,7 @@ public sealed class HttpsCertificateTests
         IConfiguration customConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Kestrel:Endpoints:Https:Url"] = "https://localhost:50443",
+                ["Kestrel:Endpoints:Https:Url"] = "https://localhost:47443",
                 ["Kestrel:Endpoints:Https:Certificate:Path"] = "C:\\certs\\custom.pfx",
             })
             .Build();
@@ -165,7 +167,7 @@ public sealed class HttpsCertificateTests
             AppVersion: "0.6.0",
             ServerRunning: false,
             CertificateStatus: HttpsCertificateStatus.Missing,
-            ServerUrl: "https://localhost:50443",
+            ServerUrl: "https://localhost:47443",
             PackageCount: 2,
             SourceCount: 1,
             InspectedEntryCount: 0,
@@ -177,22 +179,53 @@ public sealed class HttpsCertificateTests
         TrayMenuItem installItem = Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
         Assert.True(installItem.IsEnabled);
         Assert.Equal("Install & Trust HTTPS Certificate", installItem.Text);
+        Assert.DoesNotContain(degradedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
         Assert.False(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
         Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuOpenConfig).IsEnabled);
         Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuOpenLogs).IsEnabled);
         Assert.True(Assert.Single(degradedMenu, m => m.Id == TrayApplicationContext.MenuExit).IsEnabled);
-        Assert.Contains("HTTPS certificate required", TrayApplicationContext.FormatTrayTooltip(false, "https://localhost:50443", HttpsCertificateStatus.Missing));
+        Assert.Contains("HTTPS certificate required", TrayApplicationContext.FormatTrayTooltip(false, "https://localhost:47443", HttpsCertificateStatus.Missing));
 
         // Busy state disables the install menu item.
         IReadOnlyList<TrayMenuItem> busyMenu = TrayApplicationContext.BuildMenuItems(degradedState with { CertificateOperationInProgress = true });
         Assert.False(Assert.Single(busyMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert).IsEnabled);
 
+        // Trusted cert + stopped server (e.g. port blocked) reports startup error and offers Retry Start Server instead of Install Cert.
+        var portBlockedState = degradedState with
+        {
+            CertificateStatus = HttpsCertificateStatus.Trusted,
+            LastStartupError = "Port 47443 blocked by Windows",
+        };
+        IReadOnlyList<TrayMenuItem> portBlockedMenu = TrayApplicationContext.BuildMenuItems(portBlockedState);
+        Assert.Contains("Port 47443 blocked by Windows (server stopped)", portBlockedMenu[0].Text);
+        Assert.DoesNotContain("HTTPS certificate required", portBlockedMenu[0].Text);
+        Assert.DoesNotContain(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuInstallHttpsCert);
+        TrayMenuItem retryItem = Assert.Single(portBlockedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
+        Assert.True(retryItem.IsEnabled);
+        Assert.Equal("Retry Start Server", retryItem.Text);
+        Assert.Contains(
+            "Port 47443 blocked by Windows",
+            TrayApplicationContext.FormatTrayTooltip(false, "https://localhost:47443", HttpsCertificateStatus.Trusted, "Port 47443 blocked by Windows"));
+
+        // CustomConfigured cert + stopped server with no error message falls back to generic server start failure, not cert required.
+        var customStoppedState = degradedState with
+        {
+            CertificateStatus = HttpsCertificateStatus.CustomConfigured,
+            ServerOperationInProgress = true,
+        };
+        IReadOnlyList<TrayMenuItem> customStoppedMenu = TrayApplicationContext.BuildMenuItems(customStoppedState);
+        Assert.Contains("Server failed to start (server stopped)", customStoppedMenu[0].Text);
+        Assert.DoesNotContain("HTTPS certificate required", customStoppedMenu[0].Text);
+        TrayMenuItem startingItem = Assert.Single(customStoppedMenu, m => m.Id == TrayApplicationContext.MenuRetryStartServer);
+        Assert.False(startingItem.IsEnabled);
+        Assert.Equal("Starting Server...", startingItem.Text);
+
         // Running state enables Add to WinGet Sources and displays active URL.
         var runningState = degradedState with { ServerRunning = true, CertificateStatus = HttpsCertificateStatus.Trusted };
         IReadOnlyList<TrayMenuItem> runningMenu = TrayApplicationContext.BuildMenuItems(runningState);
-        Assert.Contains("https://localhost:50443", runningMenu[0].Text);
+        Assert.Contains("https://localhost:47443", runningMenu[0].Text);
         Assert.True(Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
-        Assert.Equal("WinGet Local Redirector (https://localhost:50443)", TrayApplicationContext.FormatTrayTooltip(true, "https://localhost:50443", HttpsCertificateStatus.Trusted));
+        Assert.Equal("WinGet Local Redirector (https://localhost:47443)", TrayApplicationContext.FormatTrayTooltip(true, "https://localhost:47443", HttpsCertificateStatus.Trusted));
     }
 
     [Fact]
@@ -209,14 +242,16 @@ public sealed class HttpsCertificateTests
             startOrRestartServerAsync: _ =>
             {
                 startCalled = true;
-                return Task.FromResult("https://localhost:50443");
+                return Task.FromResult("https://localhost:47443");
             },
+            configuredPort: 47443,
             cancellationToken: ct);
         Assert.True(startCalled);
         Assert.True(started.ServerStarted);
+        Assert.Null(started.StartupErrorShort);
         Assert.Equal(TrayBalloonSeverity.Info, started.BalloonSeverity);
         Assert.Equal(HttpsCertificateStatus.Trusted, started.UpdatedCertificateStatus);
-        Assert.Contains("https://localhost:50443", started.BalloonMessage);
+        Assert.Contains("https://localhost:47443", started.BalloonMessage);
 
         // 2. Degraded -> user cancels trust prompt -> server is NOT started
         bool startCalledOnCancel = false;
@@ -227,24 +262,75 @@ public sealed class HttpsCertificateTests
             startOrRestartServerAsync: _ =>
             {
                 startCalledOnCancel = true;
-                return Task.FromResult("https://localhost:50443");
+                return Task.FromResult("https://localhost:47443");
             },
+            configuredPort: 47443,
             cancellationToken: ct);
         Assert.False(startCalledOnCancel);
         Assert.False(cancelled.ServerStarted);
         Assert.Equal(TrayBalloonSeverity.Warning, cancelled.BalloonSeverity);
         Assert.Equal(HttpsCertificateStatus.Missing, cancelled.UpdatedCertificateStatus);
 
-        // 3. Degraded -> cert installed, but Kestrel start throws -> error balloon, no unhandled exception
+        // 3. Degraded -> cert installed, but Kestrel start hits SocketException(10013) -> actionable error + Trusted status preserved
         TrayCertificateTransitionResult startFailed = await TrayApplicationContext.ExecuteInstallAndStartAsync(
             currentlyRunning: false,
             currentStatus: HttpsCertificateStatus.Missing,
             installCertificateAsync: _ => Task.FromResult(new HttpsCertificateInstallResult(HttpsCertificateInstallStatus.Succeeded, "Installed.")),
-            startOrRestartServerAsync: _ => throw new IOException("Port 50443 is already in use."),
+            startOrRestartServerAsync: _ => throw new IOException("Bind failed", new SocketException((int)SocketError.AccessDenied)),
+            configuredPort: 50443,
             cancellationToken: ct);
         Assert.False(startFailed.ServerStarted);
         Assert.Equal(TrayBalloonSeverity.Error, startFailed.BalloonSeverity);
-        Assert.Contains("50443", startFailed.BalloonMessage);
+        Assert.Equal(HttpsCertificateStatus.Trusted, startFailed.UpdatedCertificateStatus);
+        Assert.Equal("Port 50443 blocked by Windows", startFailed.StartupErrorShort);
+        Assert.Contains("10013", startFailed.BalloonMessage);
+        Assert.Contains("excludedportrange", startFailed.BalloonMessage);
+        Assert.Contains("Redirector:Port", startFailed.BalloonMessage);
+    }
+
+    [Fact]
+    public async Task ServerStartupDiagnostics_AndRetryStart_ClassifySocketBindErrorsAndRecover()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        StartupErrorInfo excluded = ServerStartupDiagnostics.Classify(
+            new AggregateException(new SocketException((int)SocketError.AccessDenied)),
+            50443);
+        Assert.True(excluded.IsPortBindFailure);
+        Assert.Equal("Port 50443 blocked by Windows", excluded.ShortStatus);
+        Assert.Contains("netsh interface ipv4 show excludedportrange protocol=tcp", excluded.DetailedMessage);
+        Assert.Contains("Redirector:Port", excluded.DetailedMessage);
+
+        StartupErrorInfo inUseSocket = ServerStartupDiagnostics.Classify(
+            new SocketException((int)SocketError.AddressAlreadyInUse),
+            47443);
+        Assert.True(inUseSocket.IsPortBindFailure);
+        Assert.Equal("Port 47443 already in use", inUseSocket.ShortStatus);
+        Assert.Contains("10048", inUseSocket.DetailedMessage);
+
+        StartupErrorInfo inUseKestrel = ServerStartupDiagnostics.Classify(
+            new AddressInUseException("Already bound"),
+            47443);
+        Assert.True(inUseKestrel.IsPortBindFailure);
+        Assert.Equal("Port 47443 already in use", inUseKestrel.ShortStatus);
+
+        TrayServerStartResult retryFailed = await TrayApplicationContext.ExecuteRetryStartAsync(
+            _ => throw new SocketException((int)SocketError.AccessDenied),
+            configuredPort: 50443,
+            cancellationToken: ct);
+        Assert.False(retryFailed.ServerStarted);
+        Assert.Equal(TrayBalloonSeverity.Error, retryFailed.BalloonSeverity);
+        Assert.Equal("Port 50443 blocked by Windows", retryFailed.StartupErrorShort);
+        Assert.Contains("excludedportrange", retryFailed.BalloonMessage);
+
+        TrayServerStartResult retrySucceeded = await TrayApplicationContext.ExecuteRetryStartAsync(
+            _ => Task.FromResult("https://localhost:47443"),
+            configuredPort: 47443,
+            cancellationToken: ct);
+        Assert.True(retrySucceeded.ServerStarted);
+        Assert.Equal(TrayBalloonSeverity.Info, retrySucceeded.BalloonSeverity);
+        Assert.Null(retrySucceeded.StartupErrorShort);
+        Assert.Contains("https://localhost:47443", retrySucceeded.BalloonMessage);
     }
 
     private static X509Certificate2 CreateNonDevCert(DateTimeOffset now)
