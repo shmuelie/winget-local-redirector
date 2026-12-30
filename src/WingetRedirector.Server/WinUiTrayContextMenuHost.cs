@@ -20,9 +20,12 @@ internal sealed partial class TrayXamlApplication : Application, IXamlMetadataPr
 {
     private readonly XamlControlsXamlMetaDataProvider _provider = new();
 
-    public TrayXamlApplication()
+    public void EnsureResourcesLoaded()
     {
-        Resources.MergedDictionaries.Add(new XamlControlsResources());
+        if (Resources.MergedDictionaries.Count == 0)
+        {
+            Resources.MergedDictionaries.Add(new XamlControlsResources());
+        }
     }
 
     public IXamlType GetXamlType(Type type) => _provider.GetXamlType(type);
@@ -46,8 +49,8 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
     private readonly ILogger? _logger;
     private readonly string _popupWindowClassName;
     private readonly nint _wndProcPtr;
-    private readonly UISettings _uiSettings = new();
-    private readonly AccessibilitySettings _accessibilitySettings = new();
+    private UISettings? _uiSettings;
+    private AccessibilitySettings? _accessibilitySettings;
     private DispatcherQueueController? _dispatcherQueueController;
     private TrayXamlApplication? _xamlApplication;
     private WindowsXamlManager? _windowsXamlManager;
@@ -64,8 +67,6 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
         _logger = logger;
         _popupWindowClassName = $"WingetLocalRedirectorXamlHost_{Guid.NewGuid():N}";
         _wndProcPtr = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&PopupWindowProc;
-        _uiSettings.ColorValuesChanged += OnWinRtThemeChanged;
-        _accessibilitySettings.HighContrastChanged += OnWinRtHighContrastChanged;
     }
 
     public bool PreTranslateMessage(nint msgPtr)
@@ -169,14 +170,20 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
 
     private ElementTheme ResolveCurrentElementTheme()
     {
-        bool highContrast = _accessibilitySettings.HighContrast;
-        Color background = _uiSettings.GetColorValue(UIColorType.Background);
-        return ResolveElementTheme(highContrast, background.R, background.G, background.B);
+        try
+        {
+            _accessibilitySettings ??= new AccessibilitySettings();
+            _uiSettings ??= new UISettings();
+            bool highContrast = _accessibilitySettings.HighContrast;
+            Color background = _uiSettings.GetColorValue(UIColorType.Background);
+            return ResolveElementTheme(highContrast, background.R, background.G, background.B);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Failed to query Windows UI theme; using ElementTheme.Default.");
+            return ElementTheme.Default;
+        }
     }
-
-    private void OnWinRtThemeChanged(UISettings sender, object args) => ApplyCurrentThemeToIsland();
-
-    private void OnWinRtHighContrastChanged(AccessibilitySettings sender, object args) => ApplyCurrentThemeToIsland();
 
     private void ApplyCurrentThemeToIsland()
     {
@@ -185,7 +192,7 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
             return;
         }
 
-        DispatcherQueue? queue = _dispatcherQueueController?.DispatcherQueue;
+        DispatcherQueue? queue = _dispatcherQueueController?.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
         if (queue is null)
         {
             return;
@@ -221,9 +228,14 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
 
         try
         {
-            _dispatcherQueueController = DispatcherQueueController.CreateOnCurrentThread();
+            if (DispatcherQueue.GetForCurrentThread() is null)
+            {
+                _dispatcherQueueController = DispatcherQueueController.CreateOnCurrentThread();
+            }
+
             _xamlApplication = new TrayXamlApplication();
             _windowsXamlManager = WindowsXamlManager.InitializeForCurrentThread();
+            _xamlApplication.EnsureResourcesLoaded();
 
             _popupHwnd = CreateTransparentPopupHostWindow();
             if (_popupHwnd == nint.Zero)
@@ -370,9 +382,6 @@ internal sealed unsafe partial class WinUiTrayContextMenuHost : ITrayContextMenu
             return;
         }
         _disposed = true;
-
-        _uiSettings.ColorValuesChanged -= OnWinRtThemeChanged;
-        _accessibilitySettings.HighContrastChanged -= OnWinRtHighContrastChanged;
 
         CleanupXamlResources();
     }

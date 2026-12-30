@@ -163,16 +163,6 @@ jobs:
           Copy-Item -LiteralPath 'THIRD-PARTY-NOTICES.txt' -Destination (Join-Path $outDir 'THIRD-PARTY-NOTICES.txt') -Force
 
           New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
-          $appZip = "release-assets/winget-local-redirector-v$version-$rid.zip"
-          $symZip = "release-assets/winget-local-redirector-v$version-symbols-$rid.zip"
-
-          $appEntries = Get-ChildItem -Path $outDir | Where-Object { $_.PSIsContainer -or $_.Extension -ne '.pdb' } | Select-Object -ExpandProperty FullName
-          Compress-Archive -Path $appEntries -DestinationPath $appZip -Force
-
-          $pdbFiles = Get-ChildItem -Path $outDir -Filter '*.pdb' -File | Select-Object -ExpandProperty FullName
-          if ($pdbFiles.Count -gt 0) {
-            Compress-Archive -Path $pdbFiles -DestinationPath $symZip -Force
-          }
 
           $msixArch = if ($rid -eq 'win-arm64') { 'arm64' } else { 'x64' }
           $msixArgs = @{
@@ -190,6 +180,20 @@ jobs:
           $appxSymFile = "release-assets/winget-local-redirector-v$version-$rid.appxsym"
           & ./packaging/Verify-Msix.ps1 -MsixPath $msixFile -AppxSymPath $appxSymFile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          # Include merged WinUI 3 resources.pri in the portable ZIP so unpackaged installs also resolve XamlControlsResources.
+          Copy-Item -LiteralPath "release-assets/layout-$msixArch/resources.pri" -Destination (Join-Path $outDir 'resources.pri') -Force
+
+          $appZip = "release-assets/winget-local-redirector-v$version-$rid.zip"
+          $symZip = "release-assets/winget-local-redirector-v$version-symbols-$rid.zip"
+
+          $appEntries = Get-ChildItem -Path $outDir | Where-Object { $_.PSIsContainer -or $_.Extension -ne '.pdb' } | Select-Object -ExpandProperty FullName
+          Compress-Archive -Path $appEntries -DestinationPath $appZip -Force
+
+          $pdbFiles = Get-ChildItem -Path $outDir -Filter '*.pdb' -File | Select-Object -ExpandProperty FullName
+          if ($pdbFiles.Count -gt 0) {
+            Compress-Archive -Path $pdbFiles -DestinationPath $symZip -Force
+          }
 
       - uses: actions/upload-artifact@v7
         with:
