@@ -238,8 +238,28 @@ public sealed class HttpsCertificateTests
         Assert.Equal("2 pkgs, 1 source · 45 cached", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatusStats).Text);
         Assert.Equal("MDM Policy (Locked)", Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatusPolicy).Text);
         Assert.All(runningMenu.Where(m => !m.IsSeparator), item => Assert.InRange(item.Text!.Length, 1, 36));
+        Assert.Equal(TrayMenuItemKind.Header, Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStatus).Kind);
+        Assert.Equal(TrayMenuItemKind.Toggle, Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuStartWithWindows).Kind);
+        Assert.All(runningMenu.Where(m => m.Kind == TrayMenuItemKind.Action), item => Assert.False(string.IsNullOrEmpty(item.Glyph)));
         Assert.True(Assert.Single(runningMenu, m => m.Id == TrayApplicationContext.MenuAddWinGetSource).IsEnabled);
         Assert.Equal("WinGet Local Redirector (https://localhost:47443)", TrayApplicationContext.FormatTrayTooltip(true, "https://localhost:47443", HttpsCertificateStatus.Trusted));
+    }
+
+    [Fact]
+    public void WinUiTrayContextMenuHost_ResolvesLightDarkAndHighContrastThemes()
+    {
+        Assert.Equal(
+            Microsoft.UI.Xaml.ElementTheme.Default,
+            WinUiTrayContextMenuHost.ResolveElementTheme(isHighContrast: true, backgroundR: 0, backgroundG: 0, backgroundB: 0));
+        Assert.Equal(
+            Microsoft.UI.Xaml.ElementTheme.Default,
+            WinUiTrayContextMenuHost.ResolveElementTheme(isHighContrast: true, backgroundR: 255, backgroundG: 255, backgroundB: 255));
+        Assert.Equal(
+            Microsoft.UI.Xaml.ElementTheme.Dark,
+            WinUiTrayContextMenuHost.ResolveElementTheme(isHighContrast: false, backgroundR: 0, backgroundG: 0, backgroundB: 0));
+        Assert.Equal(
+            Microsoft.UI.Xaml.ElementTheme.Light,
+            WinUiTrayContextMenuHost.ResolveElementTheme(isHighContrast: false, backgroundR: 255, backgroundG: 255, backgroundB: 255));
     }
 
     [Fact]

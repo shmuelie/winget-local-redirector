@@ -166,8 +166,8 @@ jobs:
           $appZip = "release-assets/winget-local-redirector-v$version-$rid.zip"
           $symZip = "release-assets/winget-local-redirector-v$version-symbols-$rid.zip"
 
-          $appFiles = Get-ChildItem -Path $outDir -File | Where-Object { $_.Extension -ne '.pdb' } | Select-Object -ExpandProperty FullName
-          Compress-Archive -Path $appFiles -DestinationPath $appZip -Force
+          $appEntries = Get-ChildItem -Path $outDir | Where-Object { $_.PSIsContainer -or $_.Extension -ne '.pdb' } | Select-Object -ExpandProperty FullName
+          Compress-Archive -Path $appEntries -DestinationPath $appZip -Force
 
           $pdbFiles = Get-ChildItem -Path $outDir -Filter '*.pdb' -File | Select-Object -ExpandProperty FullName
           if ($pdbFiles.Count -gt 0) {

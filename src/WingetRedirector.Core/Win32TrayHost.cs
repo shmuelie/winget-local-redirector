@@ -15,12 +15,36 @@ public enum TrayBalloonSeverity
     Error = 2,
 }
 
+public enum TrayMenuItemKind
+{
+    Action = 0,
+    Header = 1,
+    Toggle = 2,
+    Separator = 3,
+}
+
 public sealed record TrayMenuItem(
     int Id,
     string? Text,
     bool IsEnabled = true,
     bool IsSeparator = false,
-    bool IsChecked = false);
+    bool IsChecked = false,
+    TrayMenuItemKind Kind = TrayMenuItemKind.Action,
+    string? Glyph = null);
+
+public interface ITrayContextMenuHost : IDisposable
+{
+    bool PreTranslateMessage(nint msgPtr);
+
+    bool TryShowContextMenu(
+        nint ownerHwnd,
+        int screenX,
+        int screenY,
+        IReadOnlyList<TrayMenuItem> items,
+        Action<int> onCommand);
+
+    void OnSystemThemeChanged();
+}
 
 public static partial class Win32Dialogs
 {
@@ -207,6 +231,7 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
 
     private readonly Func<IReadOnlyList<TrayMenuItem>> _menuFactory;
     private readonly Action<int> _onMenuCommand;
+    private readonly ITrayContextMenuHost? _contextMenuHost;
     private readonly WNDPROC _wndProcDelegate;
     private readonly Lock _trayLock = new();
     private readonly nint _hIcon;
@@ -219,10 +244,12 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
         string tooltip,
         nint hIcon,
         Func<IReadOnlyList<TrayMenuItem>> menuFactory,
-        Action<int> onMenuCommand)
+        Action<int> onMenuCommand,
+        ITrayContextMenuHost? contextMenuHost = null)
     {
         _menuFactory = menuFactory;
         _onMenuCommand = onMenuCommand;
+        _contextMenuHost = contextMenuHost;
         _hIcon = hIcon;
         _windowClassName = $"WingetLocalRedirectorTray_{Guid.NewGuid():N}";
         _wndProcDelegate = WindowProc;
@@ -279,6 +306,11 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
     {
         while (PInvoke.GetMessage(out MSG msg, HWND.Null, 0, 0) > 0)
         {
+            if (_contextMenuHost?.PreTranslateMessage((nint)(&msg)) == true)
+            {
+                continue;
+            }
+
             _ = PInvoke.TranslateMessage(in msg);
             _ = PInvoke.DispatchMessage(in msg);
         }
@@ -341,6 +373,7 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
         _disposed = true;
 
         RemoveTrayIcon();
+        _contextMenuHost?.Dispose();
 
         HWND hwnd = _hwnd;
         _hwnd = HWND.Null;
@@ -385,6 +418,14 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
     private void ShowContextMenu()
     {
         IReadOnlyList<TrayMenuItem> items = _menuFactory();
+        _ = PInvoke.GetCursorPos(out System.Drawing.Point pt);
+
+        if (_contextMenuHost is not null
+            && _contextMenuHost.TryShowContextMenu((nint)_hwnd.Value, pt.X, pt.Y, items, _onMenuCommand))
+        {
+            return;
+        }
+
         HMENU rawMenu = PInvoke.CreatePopupMenu();
         if (rawMenu.IsNull)
         {
@@ -394,7 +435,7 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
         using var hMenu = new DestroyMenuSafeHandle((nint)rawMenu.Value, ownsHandle: true);
         foreach (TrayMenuItem item in items)
         {
-            if (item.IsSeparator)
+            if (item.IsSeparator || item.Kind == TrayMenuItemKind.Separator)
             {
                 _ = PInvoke.AppendMenu(hMenu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, (string?)null);
                 continue;
@@ -414,7 +455,6 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
             _ = PInvoke.AppendMenu(hMenu, flags, (nuint)item.Id, item.Text);
         }
 
-        _ = PInvoke.GetCursorPos(out System.Drawing.Point pt);
         _ = PInvoke.SetForegroundWindow(_hwnd);
 
         TRACK_POPUP_MENU_FLAGS tpmFlags = TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD
@@ -443,6 +483,17 @@ public sealed unsafe partial class Win32TrayHost : IDisposable
                 host?.ShowContextMenu();
                 return new LRESULT(0);
             }
+        }
+        else if (msg is PInvoke.WM_SETTINGCHANGE or PInvoke.WM_THEMECHANGED)
+        {
+            Win32TrayHost? host;
+            lock (ActiveInstanceLock)
+            {
+                ActiveHosts.TryGetValue((nint)hwnd.Value, out host);
+            }
+
+            host?._contextMenuHost?.OnSystemThemeChanged();
+            return new LRESULT(0);
         }
         else if (msg == PInvoke.WM_CLOSE)
         {
