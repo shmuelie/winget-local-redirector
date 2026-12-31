@@ -28,11 +28,31 @@ public static partial class Program
         "winget-local-redirector",
         "appsettings.json");
 
-    public static string DefaultLogFilePath { get; } = Path.Combine(
+    public static string DefaultLogFilePath { get; } = ResolveDefaultLogFilePath(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "winget-local-redirector",
-        "logs",
-        "redirector.log");
+        WindowsStartupTaskService.TryGetCurrentPackageFamilyName());
+
+    internal static string ResolveDefaultLogFilePath(string localAppDataPath, string? packageFamilyName)
+    {
+        if (!string.IsNullOrWhiteSpace(packageFamilyName))
+        {
+            return Path.Combine(
+                localAppDataPath,
+                "Packages",
+                packageFamilyName.Trim(),
+                "LocalCache",
+                "Local",
+                "winget-local-redirector",
+                "logs",
+                "redirector.log");
+        }
+
+        return Path.Combine(
+            localAppDataPath,
+            "winget-local-redirector",
+            "logs",
+            "redirector.log");
+    }
 
     public static string AppVersion { get; } = typeof(Program).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
@@ -101,53 +121,7 @@ public static partial class Program
 
         if (consoleMode)
         {
-            WebApplication? consoleApp = null;
-            try
-            {
-                var certManager = new HttpsCertificateManager();
-                consoleApp = BuildWebApplicationInternal(
-                    filteredArgs,
-                    useTrayParentWindow: false,
-                    configureBuilder: null,
-                    suppressConsoleLogging: false,
-                    sharedWindowProvider: null,
-                    certificateManager: certManager);
-
-                HttpsCertificateCheckResult certCheck = InspectEffectiveCertificate(consoleApp, certManager);
-                if (certCheck.Status is HttpsCertificateStatus.Missing or HttpsCertificateStatus.CustomInvalid)
-                {
-                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
-                    TryWriteStartupError(new InvalidOperationException(guidance));
-                    Console.Error.WriteLine($"WinGet Local Redirector cannot start: {guidance}");
-                    return 1;
-                }
-
-                if (certCheck.Status is HttpsCertificateStatus.PresentButUntrusted or HttpsCertificateStatus.CustomUntrusted)
-                {
-                    string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
-                    consoleApp.Logger.LogWarning("{Guidance}", guidance);
-                    Console.Error.WriteLine($"Warning: {guidance}");
-                }
-
-                consoleApp.Run();
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                int port = consoleApp is not null ? ResolveConfiguredPort(consoleApp) : RedirectorOptions.DefaultPort;
-                StartupErrorInfo errorInfo = ServerStartupDiagnostics.Classify(ex, port);
-                consoleApp?.Logger.LogCritical(ex, "WinGet Local Redirector failed to start: {Details}", errorInfo.DetailedMessage);
-                TryWriteStartupError(ex, errorInfo.DetailedMessage);
-                Console.Error.WriteLine($"WinGet Local Redirector failed to start: {errorInfo.DetailedMessage}");
-                return 1;
-            }
-            finally
-            {
-                if (consoleApp is not null)
-                {
-                    consoleApp.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-            }
+            return RunConsoleMode(filteredArgs, new HttpsCertificateManager(), Console.Error);
         }
 
         if (!trayWorkerMode && !noDetach)
@@ -499,20 +473,94 @@ public static partial class Program
             sharedWindowProvider: null,
             certificateManager: null);
 
+    internal static int RunConsoleMode(
+        string[] filteredArgs,
+        HttpsCertificateManager certManager,
+        TextWriter errorWriter,
+        string? userConfigPath = null,
+        string? logFilePath = null,
+        Action<WebApplication>? runApp = null)
+    {
+        WebApplication? consoleApp = null;
+        try
+        {
+            consoleApp = BuildWebApplicationInternal(
+                filteredArgs,
+                useTrayParentWindow: false,
+                configureBuilder: null,
+                suppressConsoleLogging: false,
+                sharedWindowProvider: null,
+                certificateManager: certManager,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath);
+
+            HttpsCertificateCheckResult certCheck = InspectEffectiveCertificate(consoleApp, certManager);
+            if (certCheck.Status is HttpsCertificateStatus.Missing or HttpsCertificateStatus.CustomInvalid)
+            {
+                string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
+                TryWriteStartupError(new InvalidOperationException(guidance), logFilePath: logFilePath);
+                errorWriter.WriteLine($"WinGet Local Redirector cannot start: {guidance}");
+                return 1;
+            }
+
+            if (certCheck.Status is HttpsCertificateStatus.PresentButUntrusted or HttpsCertificateStatus.CustomUntrusted)
+            {
+                string guidance = HttpsCertificateManager.FormatActionableGuidance(certCheck);
+                consoleApp.Logger.LogWarning("{Guidance}", guidance);
+                errorWriter.WriteLine($"Warning: {guidance}");
+            }
+
+            if (runApp is not null)
+            {
+                runApp(consoleApp);
+            }
+            else
+            {
+                consoleApp.Run();
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            int port = consoleApp is not null ? ResolveConfiguredPort(consoleApp) : RedirectorOptions.DefaultPort;
+            StartupErrorInfo errorInfo = ServerStartupDiagnostics.Classify(ex, port);
+            consoleApp?.Logger.LogCritical(ex, "WinGet Local Redirector failed to start: {Details}", errorInfo.DetailedMessage);
+            TryWriteStartupError(ex, errorInfo.DetailedMessage, logFilePath);
+            errorWriter.WriteLine($"WinGet Local Redirector failed to start: {errorInfo.DetailedMessage}");
+            return 1;
+        }
+        finally
+        {
+            if (consoleApp is not null)
+            {
+                consoleApp.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+        }
+    }
+
     internal static WebApplication BuildWebApplicationInternal(
         string[] args,
         bool useTrayParentWindow,
         Action<WebApplicationBuilder>? configureBuilder,
         bool suppressConsoleLogging,
         TrayParentWindowProvider? sharedWindowProvider,
-        HttpsCertificateManager? certificateManager)
+        HttpsCertificateManager? certificateManager,
+        string? userConfigPath = null,
+        string? logFilePath = null)
     {
+        string effectiveUserConfigPath = string.IsNullOrWhiteSpace(userConfigPath)
+            ? DefaultUserConfigPath
+            : userConfigPath;
+        string effectiveLogFilePath = string.IsNullOrWhiteSpace(logFilePath)
+            ? DefaultLogFilePath
+            : logFilePath;
+
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             Args = args,
             ContentRootPath = AppContext.BaseDirectory,
         });
-        builder.WebHost.UseKestrelHttpsConfiguration();
 
         PolicyEnforcementPostConfigureOptions? policyPostConfigure = null;
         EffectivePolicyStatus initialPolicyStatus = EffectivePolicyStatus.None;
@@ -520,7 +568,7 @@ public static partial class Program
         IConfiguration? effectiveKestrelConfig = null;
         if (configureBuilder is null)
         {
-            builder.Configuration.AddJsonFile(DefaultUserConfigPath, optional: true, reloadOnChange: true);
+            builder.Configuration.AddJsonFile(effectiveUserConfigPath, optional: true, reloadOnChange: true);
 
             string? policyMachineJsonPath = PolicyConfigurationResolver.ResolvePolicyMachineJsonPath();
             if (!string.IsNullOrWhiteSpace(policyMachineJsonPath))
@@ -532,7 +580,7 @@ public static partial class Program
             string bundledConfigPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
             policyPostConfigure = new PolicyEnforcementPostConfigureOptions(
                 bundledConfigPath: bundledConfigPath,
-                userConfigPath: DefaultUserConfigPath,
+                userConfigPath: effectiveUserConfigPath,
                 machineConfigPath: PolicyConfigurationResolver.DefaultMachineConfigPath);
 
             // Eagerly evaluate policy layers (fail-closed on malformed/missing PolicyConfigPath) so Kestrel port and startup logs see enforced policy.
@@ -552,13 +600,17 @@ public static partial class Program
             builder.Services.AddSingleton<IPostConfigureOptions<RedirectorOptions>>(policyPostConfigure);
             builder.Services.AddSingleton(policyPostConfigure);
         }
+        else
+        {
+            builder.WebHost.UseKestrelHttpsConfiguration();
+        }
 
         if (suppressConsoleLogging)
         {
             builder.Logging.ClearProviders();
         }
 
-        builder.Logging.AddProvider(new SimpleFileLoggerProvider(DefaultLogFilePath));
+        builder.Logging.AddProvider(new SimpleFileLoggerProvider(effectiveLogFilePath));
 
         builder.Services
             .AddOptions<RedirectorOptions>()
@@ -608,50 +660,36 @@ public static partial class Program
                 allowKestrelConfig: true,
                 out HttpsCertificateCheckResult certResult);
 
-            if (string.IsNullOrWhiteSpace(effectiveUrls) && !hasExplicitKestrelEndpoints)
+            // Only configure Kestrel HTTPS when a certificate resolved; otherwise Build() eagerly
+            // invokes KestrelServerOptions setup and throws before tray degraded mode or console guidance can run.
+            if (resolvedCert is not null)
             {
-                int port = initialPolicyStatus.EnforcedPort
-                    ?? (initialPolicyStatus.AllowUserConfig
-                        ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? RedirectorOptions.DefaultPort
-                        : RedirectorOptions.DefaultPort);
-                builder.WebHost.ConfigureKestrel(kestrel =>
+                builder.WebHost.UseKestrelHttpsConfiguration();
+
+                if (string.IsNullOrWhiteSpace(effectiveUrls) && !hasExplicitKestrelEndpoints)
                 {
-                    kestrel.Listen(IPAddress.Loopback, port, listen =>
+                    int port = initialPolicyStatus.EnforcedPort
+                        ?? (initialPolicyStatus.AllowUserConfig
+                            ? builder.Configuration.GetValue<int?>($"{RedirectorOptions.SectionName}:Port") ?? RedirectorOptions.DefaultPort
+                            : RedirectorOptions.DefaultPort);
+                    builder.WebHost.ConfigureKestrel(kestrel =>
                     {
-                        if (resolvedCert is not null)
-                        {
-                            listen.UseHttps(resolvedCert);
-                        }
-                        else
-                        {
-                            listen.UseHttps();
-                        }
+                        kestrel.Listen(IPAddress.Loopback, port, listen => listen.UseHttps(resolvedCert));
+                        kestrel.Listen(IPAddress.IPv6Loopback, port, listen => listen.UseHttps(resolvedCert));
                     });
-                    kestrel.Listen(IPAddress.IPv6Loopback, port, listen =>
-                    {
-                        if (resolvedCert is not null)
-                        {
-                            listen.UseHttps(resolvedCert);
-                        }
-                        else
-                        {
-                            listen.UseHttps();
-                        }
-                    });
-                });
-            }
-            else if (resolvedCert is not null
-                && (effectiveHttpsCertConfig is { HasAnySetting: true }
-                    || !string.IsNullOrWhiteSpace(effectiveUrls)))
-            {
-                builder.WebHost.ConfigureKestrel(kestrel =>
+                }
+                else if (effectiveHttpsCertConfig is { HasAnySetting: true }
+                    || !string.IsNullOrWhiteSpace(effectiveUrls))
                 {
-                    kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = resolvedCert);
-                });
-            }
-            else
-            {
-                resolvedCert?.Dispose();
+                    builder.WebHost.ConfigureKestrel(kestrel =>
+                    {
+                        kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = resolvedCert);
+                    });
+                }
+                else
+                {
+                    resolvedCert.Dispose();
+                }
             }
 
             builder.Services.AddSingleton(certResult);
@@ -779,22 +817,23 @@ public static partial class Program
         }
     }
 
-    private static void TryWriteStartupError(Exception ex, string? detail = null)
+    private static void TryWriteStartupError(Exception ex, string? detail = null, string? logFilePath = null)
     {
+        string targetLogPath = string.IsNullOrWhiteSpace(logFilePath) ? DefaultLogFilePath : logFilePath;
         try
         {
-            string? dir = Path.GetDirectoryName(DefaultLogFilePath);
+            string? dir = Path.GetDirectoryName(targetLogPath);
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
             }
             string summary = string.IsNullOrWhiteSpace(detail) ? string.Empty : $"{detail}{Environment.NewLine}";
-            File.AppendAllText(DefaultLogFilePath, $"{DateTimeOffset.UtcNow:O} [Critical] Startup failed: {summary}{ex}{Environment.NewLine}");
+            File.AppendAllText(targetLogPath, $"{DateTimeOffset.UtcNow:O} [Critical] Startup failed: {summary}{ex}{Environment.NewLine}");
         }
         catch (Exception logEx) when (logEx is IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx.Message}");
-            System.Diagnostics.Debug.WriteLine($"Failed to write startup log '{DefaultLogFilePath}': {logEx}");
+            Console.Error.WriteLine($"Failed to write startup log '{targetLogPath}': {logEx.Message}");
+            System.Diagnostics.Debug.WriteLine($"Failed to write startup log '{targetLogPath}': {logEx}");
         }
     }
 }
