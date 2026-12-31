@@ -95,6 +95,31 @@ public sealed class WindowsStartupTaskService : IStartupTaskService
         return err is WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER or WIN32_ERROR.ERROR_SUCCESS;
     }
 
+    public static string? TryGetCurrentPackageFamilyName()
+    {
+        uint length = 0;
+        WIN32_ERROR err = PInvoke.GetCurrentPackageFamilyName(ref length, default);
+        if (err != WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER || length == 0)
+        {
+            return null;
+        }
+
+        char[] buffer = new char[length];
+        err = PInvoke.GetCurrentPackageFamilyName(ref length, buffer.AsSpan());
+        if (err != WIN32_ERROR.ERROR_SUCCESS || length == 0)
+        {
+            return null;
+        }
+
+        int charCount = Math.Min((int)length, buffer.Length);
+        while (charCount > 0 && buffer[charCount - 1] == '\0')
+        {
+            charCount--;
+        }
+
+        return charCount > 0 ? new string(buffer, 0, charCount) : null;
+    }
+
     internal static AppStartupState MapState(StartupTaskState state) => state switch
     {
         StartupTaskState.Disabled => AppStartupState.Disabled,

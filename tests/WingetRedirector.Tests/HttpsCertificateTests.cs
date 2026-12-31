@@ -643,6 +643,150 @@ public sealed class HttpsCertificateTests
         Assert.True(HttpsCertificateManager.HasCustomKestrelCertificate(unlockedKestrel));
     }
 
+    [Fact]
+    public async Task BuildWebApplicationInternal_WhenCertificateMissing_BuildsForTrayDegradedModeAndConsoleExitsWithGuidance()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wlr-startup-missing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string userConfigPath = Path.Combine(tempDir, "appsettings.json");
+        string logFilePath = Path.Combine(tempDir, "logs", "redirector.log");
+
+        try
+        {
+            var store = new FakeCertificateStore();
+            var runner = new FakeProcessRunner { Result = new ProcessRunResult(2, string.Empty, "not found", NotFound: true) };
+            var manager = new HttpsCertificateManager(store, runner, () => now);
+
+            // 1. Tray startup on a clean machine without any HTTPS cert builds cleanly instead of crashing in Kestrel Build().
+            await using (Microsoft.AspNetCore.Builder.WebApplication trayApp = Program.BuildWebApplicationInternal(
+                [],
+                useTrayParentWindow: true,
+                configureBuilder: null,
+                suppressConsoleLogging: true,
+                sharedWindowProvider: null,
+                certificateManager: manager,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath))
+            {
+                HttpsCertificateCheckResult check = Program.InspectEffectiveCertificate(trayApp, manager);
+                Assert.Equal(HttpsCertificateStatus.Missing, check.Status);
+                Assert.Equal(RedirectorOptions.DefaultPort, Program.ResolveConfiguredPort(trayApp));
+            }
+
+            // 2. Console/headless mode prints actionable guidance and exits non-zero without running Kestrel.
+            using var stderr = new StringWriter();
+            bool ran = false;
+            int exitCode = Program.RunConsoleMode(
+                [],
+                manager,
+                stderr,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath,
+                runApp: _ => ran = true);
+
+            Assert.Equal(1, exitCode);
+            Assert.False(ran);
+            string expectedGuidance = HttpsCertificateManager.FormatActionableGuidance(HttpsCertificateStatus.Missing);
+            Assert.Contains(expectedGuidance, stderr.ToString(), StringComparison.Ordinal);
+            Assert.True(File.Exists(logFilePath));
+            Assert.Contains(expectedGuidance, File.ReadAllText(logFilePath), StringComparison.Ordinal);
+
+            // 3. After self-contained certificate install & trust, rebuilding resolves Trusted cert cleanly.
+            HttpsCertificateInstallResult installResult = await manager.InstallAndTrustAsync(ct);
+            Assert.Equal(HttpsCertificateInstallStatus.Succeeded, installResult.Status);
+
+            await using (Microsoft.AspNetCore.Builder.WebApplication recoveredApp = Program.BuildWebApplicationInternal(
+                [],
+                useTrayParentWindow: true,
+                configureBuilder: null,
+                suppressConsoleLogging: true,
+                sharedWindowProvider: null,
+                certificateManager: manager,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath))
+            {
+                HttpsCertificateCheckResult check = Program.InspectEffectiveCertificate(recoveredApp, manager);
+                Assert.Equal(HttpsCertificateStatus.Trusted, check.Status);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"Redirector":{"HttpsCertificate":{"Path":"C:\\nonexistent-wlr-cert\\custom.pfx"}}}""")]
+    [InlineData("""{"Kestrel":{"Certificates":{"Default":{"Path":"C:\\nonexistent-wlr-cert\\default.pfx"}}}}""")]
+    [InlineData("""{"Kestrel":{"Endpoints":{"Https":{"Url":"https://localhost:47443","Certificate":{"Path":"C:\\nonexistent-wlr-cert\\endpoint.pfx"}}}}}""")]
+    public async Task BuildWebApplicationInternal_WhenCustomCertificateInvalid_BuildsWithoutThrowingAndConsoleExitsWithGuidance(string configJson)
+    {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wlr-startup-invalid-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string userConfigPath = Path.Combine(tempDir, "appsettings.json");
+        string logFilePath = Path.Combine(tempDir, "logs", "redirector.log");
+        await File.WriteAllTextAsync(userConfigPath, configJson, TestContext.Current.CancellationToken);
+
+        try
+        {
+            var store = new FakeCertificateStore();
+            var manager = new HttpsCertificateManager(store, new FakeProcessRunner(), () => now);
+
+            await using (Microsoft.AspNetCore.Builder.WebApplication trayApp = Program.BuildWebApplicationInternal(
+                [],
+                useTrayParentWindow: true,
+                configureBuilder: null,
+                suppressConsoleLogging: true,
+                sharedWindowProvider: null,
+                certificateManager: manager,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath))
+            {
+                HttpsCertificateCheckResult check = Program.InspectEffectiveCertificate(trayApp, manager);
+                Assert.Equal(HttpsCertificateStatus.CustomInvalid, check.Status);
+                Assert.Contains("was not found", check.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            }
+
+            using var stderr = new StringWriter();
+            bool ran = false;
+            int exitCode = Program.RunConsoleMode(
+                [],
+                manager,
+                stderr,
+                userConfigPath: userConfigPath,
+                logFilePath: logFilePath,
+                runApp: _ => ran = true);
+
+            Assert.Equal(1, exitCode);
+            Assert.False(ran);
+            Assert.Contains("was not found", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveDefaultLogFilePath_AccountsForMsixVfsRedirection()
+    {
+        const string localAppData = @"C:\Users\Alice\AppData\Local";
+
+        Assert.Equal(
+            @"C:\Users\Alice\AppData\Local\winget-local-redirector\logs\redirector.log",
+            Program.ResolveDefaultLogFilePath(localAppData, packageFamilyName: null));
+        Assert.Equal(
+            @"C:\Users\Alice\AppData\Local\winget-local-redirector\logs\redirector.log",
+            Program.ResolveDefaultLogFilePath(localAppData, packageFamilyName: "   "));
+
+        Assert.Equal(
+            @"C:\Users\Alice\AppData\Local\Packages\56889Shmuelie.LocalRedirectorforWinGet_m0b1kt2xmg4z0\LocalCache\Local\winget-local-redirector\logs\redirector.log",
+            Program.ResolveDefaultLogFilePath(localAppData, "56889Shmuelie.LocalRedirectorforWinGet_m0b1kt2xmg4z0"));
+    }
+
     private static X509Certificate2 CreateCustomLocalhostCert(DateTimeOffset now)
     {
         using var rsa = RSA.Create(2048);
