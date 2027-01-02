@@ -1,0 +1,15 @@
+Local Redirector for WinGet 0.8.0 - What's new
+
+New features:
+- Start with Windows auto-start (#36): Toggle automatic startup from the tray menu, wlr startup CLI, or Microsoft DSC v3.
+- NuGet v3 feeds and .NET tools (#37): Serve Windows CLI tools from NuGet v3 and Azure Artifacts feeds with automatic .NET runtime dependencies.
+- Enterprise MDM and Group Policy (#38): Centrally configure and lock down settings and sources via Policy Registry, ProgramData JSON, and ADMX/ADML templates.
+- Custom HTTPS certificates (#61): Use a custom localhost certificate from the Windows certificate store, a PFX file, or PEM files.
+
+Changes:
+- Compact, theme-aware tray menu (#52, #56): Modernized the tray menu with stacked status headers, concise labels, keyboard navigation, and Light/Dark/High Contrast themes.
+- Default port 47443 and startup diagnostics (#50): Moved the default port to 47443 to avoid Windows excluded port ranges and added a Retry Start Server tray action.
+- Display name and live Windows 11 screenshots (#54, #58, #59, #64): Restored the display name to WinGet Local Redirector and refreshed Store screenshots, overview trailer, and docs with live Windows 11 captures.
+
+Fixes:
+- Startup crashes and MSIX log path (#60, #63): Fixed startup crashes when no HTTPS certificate is installed or when initializing the tray menu, and fixed MSIX log folder resolution.
