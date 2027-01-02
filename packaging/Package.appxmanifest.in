@@ -16,7 +16,7 @@
     ProcessorArchitecture="{{ARCH}}" />
 
   <Properties>
-    <DisplayName>WinGet Local Redirector</DisplayName>
+    <DisplayName>Local Redirector for WinGet</DisplayName>
     <PublisherDisplayName>Shmuelie</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <uap17:UpdateWhileInUse>defer</uap17:UpdateWhileInUse>
