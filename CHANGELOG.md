@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
+### Added
+- **Start with Windows auto-start (`#36`)**: Toggle automatic startup from the tray menu, `wlr startup` CLI, or Microsoft DSC v3.
+  Added `IStartupTaskService` / `WindowsStartupTaskService` using Windows `StartupTask` (`WingetLocalRedirectorTray`), `wlr startup <status|enable|disable> [--json]`, and the `Shmuelie.WinGetLocalRedirector/Startup` DSC v3 resource.
+- **NuGet v3 feeds and .NET tools (`#37`)**: Serve Windows CLI tools from NuGet v3 and Azure Artifacts feeds with automatic .NET runtime dependencies.
+  Added `DotnetToolInspector`, `DotnetToolPackageResolver`, `DotnetAppHostBuilder` (embedding GZip-compressed `Microsoft.NETCore.App.Host` templates), `DotNetRuntimeCatalogService`, `NuGetV3Client`, `NuGetCatalogService`, `NuGetPackages`/`NuGetSources` configuration, and `Shmuelie.WinGetLocalRedirector/{NuGetPackage,NuGetSource}` DSC v3 resources.
+- **Enterprise MDM and Group Policy (`#38`)**: Centrally configure and lock down settings and sources via Policy Registry, ProgramData JSON, and ADMX/ADML templates.
+  Added `PolicyConfigurationResolver` and `PolicyEnforcementPostConfigureOptions` with 6-layer precedence (HKLM Policy, HKCU Policy, Machine JSON, CLI/env, User JSON, defaults), `AllowUserConfig`/`AllowUserSources` lockdown flags, tray MDM status display, and `packaging/admx/` templates bundled as `*-admx.zip`.
+- **Custom HTTPS certificates (`#61`)**: Use a custom localhost certificate from the Windows certificate store, a PFX file, or PEM files.
+  Added `Redirector:HttpsCertificate` (`HttpsCertificateConfig`) with thumbprint/subject lookup, PFX `PasswordEnvironmentVariable`, PEM re-import for Windows SChannel, `Kestrel:Certificates` support, MDM/ADMX `HttpsCertificateJson`, and DSC v3 exposure.
+
+### Changed
+- **Compact, theme-aware tray menu (`#52`, `#56`)**: Modernized the tray menu with stacked status headers, concise labels, keyboard navigation, and Light/Dark/High Contrast themes.
+  Migrated the notification area context menu to WinUI 3 XAML Islands (`WinUiTrayContextMenuHost`, `DesktopWindowXamlSource`, `MenuFlyout`, and Segoe Fluent Icons) with automatic fallback to the native Win32 popup menu.
+- **Default port 47443 and startup diagnostics (`#50`)**: Moved the default port to `47443` to avoid Windows excluded port ranges and added a `Retry Start Server` tray action.
+  Updated `RedirectorOptions.DefaultPort` to `47443`, added `ServerStartupDiagnostics` for port-conflict and excluded-range guidance, and prevented Kestrel bind failures from exiting the tray host.
+- **Display name and live Windows 11 screenshots (`#54`, `#58`, `#59`, `#64`)**: Restored the display name to `WinGet Local Redirector` and refreshed Store screenshots, overview trailer, and docs with live Windows 11 captures.
+- **CI artifact retention and PR cache cleanup (`#57`)** <!-- internal -->: Lowered release artifact retention to 1 day in `.github/workflows/release.yml` and added `.github/workflows/cleanup-pr-caches.yml`.
+
+### Fixed
+- **Startup crashes and MSIX log path (`#60`, `#63`)**: Fixed startup crashes when no HTTPS certificate is installed or when initializing the tray menu, and fixed MSIX log folder resolution.
+  Skipped Kestrel HTTPS listener setup in `BuildWebApplicationInternal` when certificate resolution returns null, removed premature `UISettings`/`AccessibilitySettings` subscriptions in `WinUiTrayContextMenuHost`, merged WinUI PRI resources into `resources.pri`, and resolved MSIX AppData VFS log paths via `GetCurrentPackageFamilyName`.
+
 ## [0.7.1] - 2026-12-26
 
 ### Changed
@@ -128,7 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for WinGet YAML (single-file and multi-file) and REST JSON manifests hosted on disk or inside ADO build artifacts, plus `PipelineSources` auto-discovery.
 - Persistent SHA-256 and metadata cache (`metadata-cache.json`) with direct ADO artifact streaming and optional HMAC-signed `InstallerUrl` authorization.
 
-[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/shmuelie/winget-local-redirector/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/shmuelie/winget-local-redirector/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/shmuelie/winget-local-redirector/compare/v0.5.0...v0.6.0
